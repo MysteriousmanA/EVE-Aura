@@ -1,0 +1,9 @@
+opencv-python>=4.5.0
+numpy>=1.21.0
+mss>=6.1.0
+pillow>=9.0.0
+pyautogui>=0.9.53
+pygame>=2.0.0
+pystray>=0.19.0
+win10toast>=0.9; platform_system == "Windows"
+PyQt5>=5.15.0

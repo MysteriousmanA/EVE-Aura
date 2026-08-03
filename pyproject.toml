@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "eve-aura"
+dynamic = ["version"]
+description = "A Windows desktop toolbox for EVE Online players."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [
+    { name = "EVE Aura contributors" },
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows :: Windows 10",
+    "Operating System :: Microsoft :: Windows :: Windows 11",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+dependencies = [
+    "opencv-python>=4.5.0",
+    "numpy>=1.21.0",
+    "mss>=6.1.0",
+    "pillow>=9.0.0",
+    "pyautogui>=0.9.53",
+    "pygame>=2.0.0",
+    "pystray>=0.19.0",
+    "win10toast>=0.9; platform_system == 'Windows'",
+    "PyQt5>=5.15.0",
+]
+
+[project.optional-dependencies]
+build = [
+    "pyinstaller>=6.0",
+]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+eve_aura = [
+    "assets/*.png",
+    "modules/locate_window/resources/*.ico",
+]
+
+[tool.setuptools.dynamic]
+version = { attr = "eve_aura.__version__" }
