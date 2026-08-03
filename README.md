@@ -26,7 +26,7 @@ EVE Aura 是一个面向 EVE Online 玩家的 Windows 桌面辅助工具箱。�
 ## 从源码运行
 
 ```powershell
-# 下载或克隆仓库后进入项目目录
+git clone https://github.com/MysteriousmanA/HG_EVE.git EVE-Aura
 cd EVE-Aura
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -75,7 +75,7 @@ python -m PyInstaller --clean --noconfirm EVE-Aura.spec
 
 提交修改前请运行完整测试。Bug 报告应包含操作系统版本、Python 或发行包版本、复现步骤和脱敏后的错误日志。
 
-创建 GitHub 仓库后，可在 `pyproject.toml` 中补充真实的项目主页、仓库和 Issue 地址；不要提交示例占位地址。
+问题和建议可提交到 [GitHub Issues](https://github.com/MysteriousmanA/HG_EVE/issues)。
 
 ## 许可证与声明
 

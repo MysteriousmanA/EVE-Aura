@@ -27,3 +27,5 @@
 
 - 修复刷怪助手关闭时对池工作器调用不存在的 `join()` 方法的问题。
 - 加强模块关闭失败时的隔离和资源清理。
+
+[0.1.0-beta]: https://github.com/MysteriousmanA/HG_EVE/releases/tag/v0.1.0-beta

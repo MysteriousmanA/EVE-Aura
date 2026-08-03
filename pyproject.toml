@@ -39,6 +39,11 @@ build = [
     "pyinstaller>=6.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/MysteriousmanA/HG_EVE"
+Repository = "https://github.com/MysteriousmanA/HG_EVE"
+Issues = "https://github.com/MysteriousmanA/HG_EVE/issues"
+
 [tool.setuptools]
 package-dir = { "" = "src" }
 include-package-data = true
