@@ -1,4 +1,4 @@
-"""Background detection and monitoring runtime for rat-helper regions."""
+"""Background numeric detection and monitoring runtime for rat helper."""
 
 from __future__ import annotations
 
@@ -6,58 +6,77 @@ import time
 
 import numpy as np
 
-from .image_processor import count_black_pixels
+from .count_tracker import CountDropTracker, CountUpdate
+from .digit_counter import count_digit_rows
 
 
-def run_black_detection(app, frame_bgr, return_mask: bool = False) -> dict:
-    """Run black-pixel detection through the injected process pool or inline."""
-    pool = getattr(app, "process_pool", None)
-    if pool is not None:
-        try:
-            from .worker import detect_black_pixels_shm
+def run_digit_detection(app, frame_bgr) -> dict:
+    """Run lightweight row-band detection through horizontal projection.
 
-            future = pool.submit_array(
-                detect_black_pixels_shm,
-                np.ascontiguousarray(frame_bgr),
-                black_color_threshold=30,
-                return_mask=return_mask,
-            )
-            result = future.result(timeout=5.0)
-            if "error" not in result:
-                result.setdefault("black_count", 0)
-                result.setdefault("total_pixels", 0)
-                result.setdefault("black_ratio", 0.0)
-                if return_mask and "mask_bgr" not in result:
-                    result["mask_bgr"] = None
-                return result
-        except Exception:
-            pass
+    A cheap frame signature is computed first so that ticks where the
+    captured column is pixel-identical to the previous tick skip the
+    entire processing pipeline. Detection itself is pure numpy vector
+    operations — no neural network, no subprocess dispatch needed.
+    """
+    cached = _last_detection_cache.get("result")
+    if cached is not None and _signature_matches_parent(frame_bgr):
+        return cached
 
-    if return_mask:
-        black_count, total_pixels, black_ratio, mask_bgr = count_black_pixels(
-            frame_bgr, return_mask=True
-        )
-        return {
-            "black_count": black_count,
-            "total_pixels": total_pixels,
-            "black_ratio": black_ratio,
-            "mask_bgr": mask_bgr,
-        }
-    black_count, total_pixels, black_ratio = count_black_pixels(frame_bgr)
-    return {
-        "black_count": black_count,
-        "total_pixels": total_pixels,
-        "black_ratio": black_ratio,
+    detection_obj = count_digit_rows(frame_bgr)
+    result = {
+        "valid": detection_obj.valid,
+        "count": detection_obj.count,
+        "boxes": list(detection_obj.boxes),
+        "polarity": detection_obj.polarity,
+        "texts": [],
+        "scores": [],
+        "error": detection_obj.error,
     }
+    _last_detection_cache["result"] = result
+    _last_detection_cache["signature"] = _parent_signature(frame_bgr)
+    return result
+
+
+# ── Parent-process frame signature ────────────────────────────────
+# Short-circuits the entire detection call when the column is
+# pixel-identical to the previous tick.  The same signature is also
+# computed inside digit_counter, but checking it here saves the
+# function-call + cvtColor overhead on cache hits.
+import cv2 as _cv2
+
+_last_detection_cache: dict = {"signature": None, "result": None}
+
+
+def _parent_signature(frame_bgr) -> np.ndarray | None:
+    if frame_bgr is None or frame_bgr.size == 0:
+        return None
+    try:
+        if frame_bgr.ndim == 3:
+            gray = _cv2.cvtColor(frame_bgr[:, :, :3], _cv2.COLOR_BGR2GRAY)
+        else:
+            gray = frame_bgr
+        thumb = _cv2.resize(gray, (16, 16), interpolation=_cv2.INTER_NEAREST)
+        return (thumb >> 6).astype(np.uint8)
+    except Exception:
+        return None
+
+
+def _signature_matches_parent(frame_bgr) -> bool:
+    last_sig = _last_detection_cache.get("signature")
+    if last_sig is None:
+        return False
+    new_sig = _parent_signature(frame_bgr)
+    if new_sig is None:
+        return False
+    return not bool(np.count_nonzero(new_sig != last_sig))
 
 
 def run_monitoring_loop(region) -> None:
-    """Execute one region's capture, detection, alert, and preview loop."""
-    last_alert_time = 0.0
-    alert_cooldown = 3.0
-    alert_count = 0
-    last_matched_range = None
+    """Capture one region and alert immediately on valid count drops."""
+    tracker = _new_tracker(region)
+    tracker_config = _tracker_config(region)
     detect_index = 0
+    last_log_message = None
 
     def _log(message: str) -> None:
         callback = getattr(region, "_log_callback", None)
@@ -66,148 +85,137 @@ def run_monitoring_loop(region) -> None:
 
     while region.is_monitoring:
         try:
+            tick_start = time.monotonic()
+
             if not (region.capture_region and region._enabled):
                 region._stop_event.wait(region._interval)
                 continue
 
+            current_config = _tracker_config(region)
+            if current_config != tracker_config:
+                tracker_config = current_config
+                tracker = _new_tracker(region)
+                _log("数字识别参数已变化，正在重新建立数量基准")
+
             frame_bgr = region._capture_frame_bgr()
             if frame_bgr is None:
+                tracker.observe(None, valid=False)
+                region._schedule_status_update("截图失败，保持上次数量", "#aa6600")
                 region._stop_event.wait(region._interval)
                 continue
 
             detect_index += 1
+            result = run_digit_detection(region.app, frame_bgr)
+            raw_count = result["count"]
+            detection_valid = result["valid"]
+            update = tracker.observe(raw_count, valid=detection_valid)
+
+            if not detection_valid and result.get("error"):
+                error_text = f"数字行检测不可用: {result['error']}"
+                region._schedule_status_update(error_text, "red")
+                if error_text != last_log_message:
+                    _log(error_text)
+                last_log_message = error_text
+                region._stop_event.wait(region._interval)
+                continue
+
+            status_text, status_color, log_message = _describe_update(
+                update,
+                expected_count=region._expected_count,
+            )
+            region._schedule_status_update(status_text, status_color)
+
+            if log_message is not None and log_message != last_log_message:
+                _log(f"第{detect_index}次检测 {log_message}")
+            last_log_message = log_message
+
+            if update.decreased:
+                region.app.audio_service.play_beep_async(
+                    f"region-count-drop-{region.name}-{update.previous_count}-"
+                    f"{update.confirmed_count}"
+                )
+
+            current_time = time.monotonic()
             preview = getattr(region.app, "preview_enabled", False)
-            need_mask = preview and region._preview_white
-            result = run_black_detection(
-                region.app,
-                frame_bgr,
-                return_mask=need_mask,
-            )
-            black_count = result["black_count"]
-            total_pixels = result["total_pixels"]
-            black_ratio = result["black_ratio"]
-            mask_bgr = result.get("mask_bgr")
-
-            current_time = time.time()
-            region_area = (
-                region.capture_region[2] * region.capture_region[3]
-                if region.capture_region
-                else total_pixels
-            )
-            status_text = f"黑度: {black_ratio}% ({black_count}/{region_area})"
-
-            matched_range = None
-            for lower, upper in region._blackness_ranges:
-                if lower <= black_ratio <= upper:
-                    matched_range = (lower, upper)
-                    break
-
-            range_text = ""
-            if matched_range is not None:
-                range_text = f" [范围{matched_range[0]:.0f}%-{matched_range[1]:.0f}%]"
-
-            if (
-                matched_range is not None
-                and last_matched_range is not None
-                and matched_range != last_matched_range
-            ):
-                old_mid = (last_matched_range[0] + last_matched_range[1]) / 2
-                new_mid = (matched_range[0] + matched_range[1]) / 2
-                if new_mid > old_mid:
-                    _log(
-                        f"🔄 黑度上升 [{last_matched_range[0]:.0f}%-"
-                        f"{last_matched_range[1]:.0f}%] → "
-                        f"[{matched_range[0]:.0f}%-{matched_range[1]:.0f}%]，"
-                        f"触发提醒"
-                    )
-                    region.app.audio_service.play_beep_async(
-                        f"region-rise-{region.name}"
-                    )
-                    alert_count = 1
-                    last_alert_time = current_time
-                else:
-                    _log(
-                        f"⬇ 黑度下降 [{last_matched_range[0]:.0f}%-"
-                        f"{last_matched_range[1]:.0f}%] → "
-                        f"[{matched_range[0]:.0f}%-{matched_range[1]:.0f}%]，"
-                        f"不触发提醒"
-                    )
-
-            if matched_range is not None:
-                last_matched_range = matched_range
-
-            if matched_range is not None:
-                if alert_count >= region._alert_count:
-                    log_status = f"🔇 已达提醒上限({alert_count}/{region._alert_count})，静默"
-                    status_label = (
-                        f"⚠ 静默 ({alert_count}/{region._alert_count}): "
-                        f"{status_text}{range_text}"
-                    )
-                    status_color = "#888888"
-                elif current_time - last_alert_time <= alert_cooldown:
-                    log_status = "⏳ 处于范围内，冷却中"
-                    status_label = (
-                        f"⚠ 警报 ({alert_count + 1}/{region._alert_count}): "
-                        f"{status_text}{range_text}"
-                    )
-                    status_color = "red"
-                else:
-                    alert_count += 1
-                    last_alert_time = current_time
-                    log_status = f"🔔 触发警报 ({alert_count}/{region._alert_count})"
-                    status_label = (
-                        f"🔔 触发 ({alert_count}/{region._alert_count}): "
-                        f"{status_text}{range_text}"
-                    )
-                    status_color = "orange"
-                    region.app.audio_service.play_beep_async(
-                        f"region-trigger-{region.name}"
-                    )
-            elif alert_count > 0:
-                log_status = f"⚠ 离开范围（已提醒{alert_count}次，计数保持）"
-                status_label = f"⚠ 离开范围: {status_text}"
-                status_color = "#888888"
-            else:
-                log_status = "✓ 正常"
-                status_label = f"✓ 正常: {status_text}"
-                status_color = "green"
-
-            _log(f"第{detect_index}次检测 {status_text}{range_text} | {log_status}")
-            region._schedule_status_update(status_label, status_color)
-
             if (
                 preview
                 and current_time - region._last_ui_update_ts
                 >= region.ui_refresh_interval
+                and region.display_canvas is not None
             ):
-                if region.display_canvas is not None:
-                    mask_arg = mask_bgr if region._preview_white else None
-                    pil_img, width, height = region.prepare_display_image(
-                        frame_bgr,
-                        mask_arg,
+                pil_img, width, height = region.prepare_display_image(
+                    frame_bgr,
+                )
+                ui_dispatcher = getattr(region.app, "ui_dispatcher", None)
+                if ui_dispatcher is not None:
+                    ui_dispatcher.schedule_display_update(
+                        region.update_display,
+                        pil_img,
+                        width,
+                        height,
                     )
-                    ui_dispatcher = getattr(region.app, "ui_dispatcher", None)
-                    if ui_dispatcher is not None:
-                        ui_dispatcher.schedule_display_update(
-                            region.update_display,
-                            pil_img,
-                            width,
-                            height,
-                        )
-                    else:
-                        region.app.root.after(
-                            0,
-                            region.update_display,
-                            pil_img,
-                            width,
-                            height,
-                        )
+                else:
+                    region.app.root.after(
+                        0,
+                        region.update_display,
+                        pil_img,
+                        width,
+                        height,
+                    )
                 region._last_ui_update_ts = current_time
 
-            region._stop_event.wait(region._interval)
+            # Deadline-aware scheduling: subtract the time this tick's
+            # work already took from the configured interval so the
+            # effective tick period stays close to ``_interval``
+            # regardless of how long OCR ran. Floor the wait at a small
+            # positive value so a slow tick still yields the thread.
+            elapsed = time.monotonic() - tick_start
+            wait_time = max(0.05, region._interval - elapsed)
+            region._stop_event.wait(wait_time)
         except Exception as exc:
-            print(f"{region.name}监控循环出错: {exc}")
-            _log(f"监控出错: {exc}")
+            _log(f"数字监控出错: {exc}")
+            region._schedule_status_update("监控出错，稍后重试", "red")
             region._stop_event.wait(1)
 
     region.app.screen_capture.close_current_thread()
+
+
+def _tracker_config(region) -> int:
+    return int(region._expected_count)
+
+
+def _new_tracker(region) -> CountDropTracker:
+    return CountDropTracker(
+        expected_count=region._expected_count,
+    )
+
+
+def _describe_update(
+    update: CountUpdate,
+    *,
+    expected_count: int,
+) -> tuple[str, str, str | None]:
+    if not update.valid:
+        if update.observed_count is not None and update.observed_count > expected_count:
+            text = f"识别到 {update.observed_count}，超过理论数量 {expected_count}，已忽略"
+        else:
+            text = "识别失败，保持上次数量"
+        return text, "#aa6600", text
+
+    if update.changed:
+        if update.previous_count is None:
+            text = f"已建立基准：{update.confirmed_count} / {expected_count}"
+            return text, "#0066cc", text
+        if update.decreased:
+            text = (
+                f"数量减少：{update.previous_count} → {update.confirmed_count}"
+                f"（减少 {update.decrease_by}）"
+            )
+            return text, "red", f"🔔 {text}，触发提醒"
+        text = f"数量增加：{update.previous_count} → {update.confirmed_count}"
+        return text, "#0066cc", text
+
+    if update.confirmed_count is None:
+        return f"等待建立基准：{update.observed_count} / {expected_count}", "#666666", None
+
+    return f"当前数量：{update.confirmed_count} / {expected_count}", "green", None

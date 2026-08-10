@@ -2,14 +2,13 @@
 import tkinter as tk
 from tkinter import ttk, messagebox
 import cv2
-import numpy as np
 import threading
 import time
 from eve_aura.utils.fonts import scaled_font
 from PIL import Image, ImageTk
 
 from .monitor_runtime import (
-    run_black_detection as _run_black_detection,
+    run_digit_detection as _run_digit_detection,
     run_monitoring_loop,
 )
 from .region_worker import (
@@ -18,15 +17,16 @@ from .region_worker import (
     shutdown_region_pool,
 )
 from ..ui import RegionSelectionWindow, RegionOverlay
+from eve_aura.ui.collapsible import CollapsibleSection
 
 
 class MonitorRegion:
-    """单个监控区域 — 基于黑度（黑色像素占比）检测。
+    """单个数字行数量监控区域。
 
     Thread-safety: ``_state_lock`` protects ``is_monitoring``,
     ``capture_region``, and ``monitoring_thread`` — the state that both
     the UI thread and the monitoring thread touch.  Shadow variables
-    (``_blackness_ranges``, ``_interval``, ``_preview_white``,
+    (``_expected_count``, ``_interval``,
     ``_enabled``) are written exclusively by UI-thread callbacks on
     the UI thread and read exclusively by the monitoring thread —
     CPython's GIL makes simple-type reads/writes atomic in practice.
@@ -37,36 +37,22 @@ class MonitorRegion:
         self.region_index = region_index
         self.name = f"区域{region_index + 1}"
 
-        self.interval_var = tk.DoubleVar(value=cache_data.get("interval", 4.0))
-        self.alert_count_var = tk.IntVar(
-            value=cache_data.get("alert_count", 2))
-        self.preview_white_var = tk.BooleanVar(
-            value=cache_data.get("preview_white", False))
+        self.interval_var = tk.DoubleVar(value=cache_data.get("interval", 0.5))
+        self.expected_count_var = tk.IntVar(
+            value=cache_data.get("expected_count", 5)
+        )
 
         # Plain Python shadow variables — background threads read THESE,
         # NEVER the tkinter vars above. Traces keep them in sync.
-        self._interval = cache_data.get("interval", 4.0)
-        self._alert_count = cache_data.get("alert_count", 2)
-        self._preview_white = cache_data.get("preview_white", False)
-
-        # 黑度范围列表 — RangeAxis widget 更新时写入，监控线程读取
-        raw_ranges = cache_data.get("blackness_ranges", [[65.0, 80.0]])
-        self._blackness_ranges: list[list[float]] = []
-        for r in raw_ranges or []:
-            if isinstance(r, (list, tuple)) and len(r) == 2:
-                lo, hi = float(r[0]), float(r[1])
-                if 50.0 <= lo < hi <= 100.0:
-                    self._blackness_ranges.append([lo, hi])
-        if not self._blackness_ranges:
-            self._blackness_ranges = [[65.0, 80.0]]
+        # Clamp interval to a sane floor so a stale cache value of 0.1 s
+        # doesn't turn the worker into a tight OCR loop.
+        self._interval = max(0.2, float(cache_data.get("interval", 0.5)))
+        self._expected_count = cache_data.get("expected_count", 5)
 
         # Wire traces so the shadows stay current when tk vars change.
         self.interval_var.trace("w", lambda *_: setattr(
-            self, "_interval", self.interval_var.get()))
-        self.alert_count_var.trace("w", lambda *_: setattr(
-            self, "_alert_count", self.alert_count_var.get()))
-        self.preview_white_var.trace("w", lambda *_: setattr(
-            self, "_preview_white", self.preview_white_var.get()))
+            self, "_interval", max(0.2, self.interval_var.get())))
+        self.expected_count_var.trace("w", self._sync_expected_count)
 
         # Shared state — protected by _state_lock
         self._state_lock = threading.Lock()
@@ -98,6 +84,12 @@ class MonitorRegion:
         self.display_photo = None
         self._log_callback = None  # 由 RatHelperView 注入
 
+    def _sync_expected_count(self, *_args) -> None:
+        try:
+            self._expected_count = max(1, min(99, self.expected_count_var.get()))
+        except (tk.TclError, TypeError, ValueError):
+            pass
+
     def setup_ui(self, parent_frame):
         """为单个区域创建 UI 控件"""
         main_frame = ttk.Frame(parent_frame)
@@ -123,10 +115,10 @@ class MonitorRegion:
             self.status_label = ttk.Label(status, text="请选择区域", font=scaled_font(0.75))
         self.status_label.pack()
 
-        control = ttk.LabelFrame(main_frame, text="控制面板", padding="5")
+        control = CollapsibleSection(main_frame, "控制面板")
         control.pack(fill=tk.X, padx=3, pady=2)
 
-        btn_frame = ttk.Frame(control)
+        btn_frame = ttk.Frame(control.body)
         btn_frame.pack(fill=tk.X, pady=2)
 
         self.select_btn = ttk.Button(btn_frame, text="选择区域", command=self.select_region, width=8)
@@ -137,13 +129,13 @@ class MonitorRegion:
 
         if self.capture_region:
             x, y, w, h = self.capture_region
-            self.region_label = ttk.Label(control, text=f"({x}, {y}, {w}x{h})", font=scaled_font(0.75))
+            self.region_label = ttk.Label(control.body, text=f"({x}, {y}, {w}x{h})", font=scaled_font(0.75))
         else:
-            self.region_label = ttk.Label(control, text="未设置区域", font=scaled_font(0.75))
+            self.region_label = ttk.Label(control.body, text="未设置区域", font=scaled_font(0.75))
         self.region_label.pack(anchor="w", pady=1)
 
-        # ── 参数区：检测周期 + 提醒次数 ──
-        params = ttk.Frame(control)
+        # ── 参数区：检测周期 + 理论数量 ──
+        params = ttk.Frame(control.body)
         params.pack(fill=tk.X, pady=2)
 
         # 检测周期 (0.1s ~ 10.0s)
@@ -162,28 +154,26 @@ class MonitorRegion:
             font=scaled_font(0.75))
         self.in_label.grid(row=0, column=2)
 
-        # 提醒次数 (1 ~ 5)
-        ttk.Label(params, text="提醒:", font=scaled_font(0.75)).grid(
+        ttk.Label(params, text="理论数量:", font=scaled_font(0.75)).grid(
             row=0, column=3, sticky="w", padx=2)
-        self.alert_count_var.trace(
-            "w", lambda *args: self.ac_label.config(
-                text=str(self.alert_count_var.get())))
-        scale_ac = ttk.Scale(
-            params, from_=1, to=5, variable=self.alert_count_var,
-            orient=tk.HORIZONTAL, length=60)
-        scale_ac.grid(row=0, column=4, padx=2)
-        self.ac_label = ttk.Label(
-            params, width=2,
-            text=str(self.alert_count_var.get()),
-            font=scaled_font(0.75))
-        self.ac_label.grid(row=0, column=5)
+        expected_spin = ttk.Spinbox(
+            params,
+            from_=1,
+            to=99,
+            textvariable=self.expected_count_var,
+            width=5,
+        )
+        expected_spin.grid(row=0, column=4, padx=2)
 
-        display = ttk.LabelFrame(main_frame, text="画面", padding="2")
+        display = CollapsibleSection(main_frame, "画面")
         display.pack(fill=tk.BOTH, expand=True, padx=3, pady=2)
-        self.display_canvas = tk.Canvas(display, bg="#1a1a1a", height=80)
+        self.display_canvas = tk.Canvas(display.body, bg="#1a1a1a", height=80)
         self.display_canvas.pack(fill=tk.BOTH, expand=True)
 
-        if self.capture_region and self.app.show_overlay_var.get():
+        show_overlay = getattr(self.app, "show_overlay_var", None)
+        if show_overlay is None:
+            show_overlay = getattr(self.app, "_show_overlay_var", None)
+        if self.capture_region and show_overlay is not None and show_overlay.get():
             self.overlay.show(self.capture_region)
 
     def on_enabled_change(self):
@@ -203,10 +193,8 @@ class MonitorRegion:
     def get_current_config(self):
         """获取当前配置"""
         return {
-            "blackness_ranges": [list(r) for r in self._blackness_ranges],
             "interval": self.interval_var.get(),
-            "alert_count": self.alert_count_var.get(),
-            "preview_white": self.preview_white_var.get(),
+            "expected_count": self._expected_count,
             "capture_region": self.capture_region,
             "enabled": self.enabled_var.get(),
         }
@@ -274,7 +262,7 @@ class MonitorRegion:
         if self.select_btn is not None:
             self.select_btn.config(state="normal")
 
-    def prepare_display_image(self, image_bgr, black_mask=None):
+    def prepare_display_image(self, image_bgr):
         """Pre-process a BGR screenshot for display — safe to call from any thread.
 
         Returns (pil_image, nw, nh) ready for ``update_display``, or
@@ -283,7 +271,9 @@ class MonitorRegion:
         if image_bgr is None:
             return None, 0, 0
         try:
-            h, w = image_bgr.shape[:2]
+            annotated = image_bgr.copy()
+
+            h, w = annotated.shape[:2]
             try:
                 cw = max(100, self.display_canvas.winfo_width())
                 ch = max(100, self.display_canvas.winfo_height())
@@ -292,19 +282,7 @@ class MonitorRegion:
             scale = min(cw / w, ch / h, 1.0)
             nw, nh = int(w * scale), int(h * scale)
 
-            resized = cv2.resize(image_bgr, (nw, nh), interpolation=cv2.INTER_LINEAR)
-
-            # 预览模式：用红色高亮黑色像素区域
-            if self._preview_white and black_mask is not None:
-                mh, mw = black_mask.shape[:2]
-                if mh != nh or mw != nw:
-                    mask_resized = cv2.resize(black_mask, (nw, nh),
-                                              interpolation=cv2.INTER_LINEAR)
-                else:
-                    mask_resized = black_mask
-                overlay = np.zeros_like(resized)
-                overlay[mask_resized[:, :, 0] > 128] = [0, 0, 255]  # 红色标记黑色区域
-                cv2.addWeighted(resized, 0.7, overlay, 0.3, 0, dst=resized)
+            resized = cv2.resize(annotated, (nw, nh), interpolation=cv2.INTER_LINEAR)
 
             rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
             pil_img = Image.fromarray(rgb)

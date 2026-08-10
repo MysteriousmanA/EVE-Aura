@@ -2,7 +2,8 @@ import re
 from tkinter import messagebox
 from .region_cache import save_region_to_cache
 
-COORD_PATTERN = r"x1=(\d+),\s*y1=(\d+),\s*x2=(\d+),\s*y2=(\d+),\s*(\d+)x(\d+)"
+# 支持负坐标：主屏幕左侧/上方的副屏在虚拟屏幕坐标系中坐标为负值
+COORD_PATTERN = r"x1=(-?\d+),\s*y1=(-?\d+),\s*x2=(-?\d+),\s*y2=(-?\d+),\s*(\d+)x(\d+)"
 
 
 def set_region_from_text(app, reverse=False):

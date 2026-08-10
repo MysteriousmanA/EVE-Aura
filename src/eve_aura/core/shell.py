@@ -13,10 +13,12 @@ from the Shell and build their UI inside it.
 from __future__ import annotations
 
 import os
+import re
 import sys
 import threading
 import time
 import tkinter as tk
+import ctypes
 import tkinter.font as tkfont
 from tkinter import ttk
 from typing import Any, Callable, Optional
@@ -45,6 +47,8 @@ class ApplicationShell:
         if services is not None and cache_dir is not None:
             raise ValueError("cache_dir cannot be combined with an AppServices instance")
 
+        self._configure_windows_app_id()
+
         # -- Tk root --
         self.root = tk.Tk()
 
@@ -54,6 +58,10 @@ class ApplicationShell:
         self._default_font.configure(family="Microsoft YaHei", size=self._base_font_size)
 
         self.root.title(title)
+
+        # An explicit geometry passed by the caller takes precedence over
+        # any persisted value — callers (e.g. tests) want deterministic size.
+        self._explicit_geometry = geometry is not None
 
         # Compute responsive initial geometry (85 % of screen, capped).
         if geometry is None:
@@ -70,6 +78,15 @@ class ApplicationShell:
                 cache_dir = self._resolve_cache_dir()
             services = AppServices.create(cache_dir)
         self._bind_services(services)
+
+        # Restore the last-used window geometry when the caller didn't
+        # pass an explicit one and the saved placement is still on a
+        # visible screen (handles multi-monitor / disconnected displays).
+        if not self._explicit_geometry:
+            persisted = self._load_window_geometry()
+            if persisted is not None:
+                geometry = persisted
+                self.root.geometry(geometry)
 
         # -- UI state --
         self._closing = False
@@ -123,10 +140,152 @@ class ApplicationShell:
 
     # ── global scaling ──────────────────────────────────────────────
 
-    @staticmethod
-    def _parse_geometry(geo: str) -> tuple:
+    def _parse_geometry(self, geo: str) -> tuple:
+        """Parse ``WxH[+X+Y]`` into ``(w, h)`` for the scaling baseline."""
+        rect = self._geometry_rect(geo)
+        if rect is not None:
+            return (rect[0], rect[1])
+        m = self._WH_PREFIX_RE.match(geo.strip())
+        if m is not None:
+            return (int(m.group(1)), int(m.group(2)))
         w, h = geo.split("x")
         return (int(w), int(h))
+
+    # ── window geometry persistence ────────────────────────────────
+
+    _GEOMETRY_NAMESPACE = "shell"
+    _GEOMETRY_KEY = "window_geometry"
+    # Absolute placement form: "WxH+X+Y" where X/Y may be negative (e.g. a
+    # window parked on a monitor to the left of the primary). Tk's
+    # "WxH-X-Y" form means *right/bottom-anchored offset* and is NOT an
+    # absolute coordinate, so we never use it for storage.
+    _GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$")
+    # Matches the WxH prefix at the start of any geometry string
+    # (bare "WxH" default, absolute "WxH+X+Y", or Tk's anchored "WxH-X-Y").
+    _WH_PREFIX_RE = re.compile(r"^(\d+)x(\d+)")
+    _SM_XVIRTUALSCREEN = 76
+    _SM_YVIRTUALSCREEN = 77
+    _SM_CXVIRTUALSCREEN = 78
+    _SM_CYVIRTUALSCREEN = 79
+
+    def _load_window_geometry(self) -> Optional[str]:
+        """Return a persisted absolute geometry string, or None if invalid.
+
+        Verifies the saved window rectangle overlaps a visible screen so a
+        previously-attached (now disconnected) monitor doesn't strand the
+        window off-screen.
+        """
+        try:
+            data = self.config_manager.all(self._GEOMETRY_NAMESPACE)
+        except Exception:
+            return None
+        geo = data.get(self._GEOMETRY_KEY) if isinstance(data, dict) else None
+        if not isinstance(geo, str) or not geo:
+            return None
+        rect = self._geometry_rect(geo)
+        if rect is None:
+            return None
+        w, h, _x, _y = rect
+        if w < 200 or h < 150:
+            return None
+        if not self._is_rect_on_screen(rect):
+            return None
+        return geo
+
+    def _save_window_geometry(self) -> None:
+        """Persist the current window geometry in absolute coordinates.
+
+        We read the size from ``wm geometry`` (content size, no drift) and
+        the position from ``winfo_x/winfo_y`` (real screen pixels). The
+        stored form is always ``WxH+X+Y`` with literal ``+`` separators so
+        negative coordinates on a left-side monitor survive a restart —
+        Tk's ``WxH-X-Y`` notation would otherwise mean "anchored to the
+        right/bottom edge" and place the window elsewhere.
+        """
+        try:
+            raw = self.root.geometry()
+            x = self.root.winfo_x()
+            y = self.root.winfo_y()
+        except Exception:
+            return
+        size = self._WH_PREFIX_RE.match(raw)
+        if size is None:
+            return
+        w, h = int(size.group(1)), int(size.group(2))
+        # Don't persist minimized / implausible sizes.
+        if w < 200 or h < 150:
+            return
+        # Skip iconic windows — their reported coordinates are unreliable.
+        try:
+            if self.root.state() == "iconic":
+                return
+        except Exception:
+            pass
+        abs_geo = f"{w}x{h}+{x}+{y}"
+        rect = (w, h, x, y)
+        if not self._is_rect_on_screen(rect):
+            return
+        try:
+            self.config_manager.set(
+                self._GEOMETRY_NAMESPACE, self._GEOMETRY_KEY, abs_geo
+            )
+        except Exception:
+            self.log.exception("Failed to persist window geometry")
+
+    @staticmethod
+    def _geometry_rect(geo: str) -> Optional[tuple]:
+        """Parse the absolute form ``WxH+X+Y`` into ``(w, h, x, y)``."""
+        m = ApplicationShell._GEOMETRY_RE.match(geo.strip())
+        if m is None:
+            return None
+        return (int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)))
+
+    def _virtual_screen_rect(self) -> Optional[tuple]:
+        """Return ``(x1, y1, x2, y2)`` of the Windows virtual desktop.
+
+        Covers all monitors. Returns None off-Windows or on failure so the
+        caller can fall back to a permissive check.
+        """
+        if os.name != "nt":
+            return None
+        try:
+            user32 = ctypes.windll.user32
+            x = user32.GetSystemMetrics(self._SM_XVIRTUALSCREEN)
+            y = user32.GetSystemMetrics(self._SM_YVIRTUALSCREEN)
+            w = user32.GetSystemMetrics(self._SM_CXVIRTUALSCREEN)
+            h = user32.GetSystemMetrics(self._SM_CYVIRTUALSCREEN)
+        except Exception:
+            return None
+        if w <= 0 or h <= 0:
+            return None
+        return (x, y, x + w, y + h)
+
+    def _is_rect_on_screen(self, rect: tuple) -> bool:
+        """True when ``rect`` overlaps a visible (virtual) screen.
+
+        Falls back to the Tk root's primary screen when the virtual-screen
+        query is unavailable, and to ``True`` (permissive) when neither is
+        usable.
+        """
+        w, h, x, y = rect
+        virtual = self._virtual_screen_rect()
+        if virtual is None:
+            # Fallback: consider the Tk primary screen only.
+            try:
+                sw = self.root.winfo_screenwidth()
+                sh = self.root.winfo_screenheight()
+            except Exception:
+                return True
+            virtual = (0, 0, sw, sh)
+        vx1, vy1, vx2, vy2 = virtual
+        # Keep a small margin so windows parked at the very edge still count.
+        margin = 32
+        return not (
+            x + w <= vx1 + margin
+            or x >= vx2 - margin
+            or y + h <= vy1 + margin
+            or y >= vy2 - margin
+        )
 
     def _on_root_configure(self, event) -> None:
         """Debounced resize handler — defers scaling until the user pauses.
@@ -224,13 +383,27 @@ class ApplicationShell:
                 return np
         return None
 
-    def _apply_window_icon(self) -> None:
-        path = self._resolve_asset_path("taskbar_icon.png")
-        if not path:
+    def _configure_windows_app_id(self) -> None:
+        """Register a stable Windows taskbar identity before creating Tk."""
+        if os.name != "nt":
             return
         try:
-            self.window_icon = tk.PhotoImage(file=path)
-            self.root.iconphoto(True, self.window_icon)
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "EVEAura.Shell"
+            )
+        except Exception:
+            pass
+
+    def _apply_window_icon(self) -> None:
+        try:
+            if os.name == "nt":
+                ico_path = self._resolve_asset_path("taskbar_icon.ico")
+                if ico_path:
+                    self.root.iconbitmap(default=ico_path)
+            png_path = self._resolve_asset_path("taskbar_icon.png")
+            if png_path:
+                self.window_icon = tk.PhotoImage(file=png_path)
+                self.root.iconphoto(True, self.window_icon)
         except Exception:
             pass
 
@@ -259,19 +432,10 @@ class ApplicationShell:
             anchor="w", padx=8, pady=(6, 4)
         )
 
-        # Inner PanedWindow (vertical) — draggable divider between buttons & spacer.
-        self._inner_paned = ttk.PanedWindow(self.sidebar, orient=tk.VERTICAL)
-        self._inner_paned.pack(fill=tk.BOTH, expand=True, padx=4, pady=(2, 6))
-
-        # Top pane: module buttons
-        self._button_frame = ttk.Frame(self._inner_paned)
-        self._inner_paned.add(self._button_frame, weight=2)
-
-        # Bottom pane: empty spacer
-        _spacer = ttk.Frame(self._inner_paned)
-        self._inner_paned.add(_spacer, weight=1)
-
-        # Force-quit button — pinned at the bottom of the sidebar.
+        # Force-quit button — pinned at the bottom of the sidebar. It is
+        # packed BEFORE the expandable middle pane so the pack manager
+        # reserves its space first; the middle pane only fills whatever is
+        # left. This keeps the button fully visible at any window height.
         self._quit_btn = tk.Button(
             self.sidebar,
             text="强制退出",
@@ -287,12 +451,90 @@ class ApplicationShell:
         )
         self._quit_btn.pack(side=tk.BOTTOM, fill=tk.X, padx=4, pady=(0, 4))
 
+        # Scrollable button area — canvas + scrollbar so users can scroll
+        # when the module list is taller than the available sidebar height.
+        self._scroll_container = ttk.Frame(self.sidebar)
+        self._scroll_container.pack(fill=tk.BOTH, expand=True, padx=4, pady=(2, 6))
+
+        self._sidebar_canvas = tk.Canvas(
+            self._scroll_container,
+            highlightthickness=0,
+            borderwidth=0,
+        )
+        self._sidebar_scrollbar = ttk.Scrollbar(
+            self._scroll_container,
+            orient=tk.VERTICAL,
+            command=self._sidebar_canvas.yview,
+        )
+        self._sidebar_canvas.configure(yscrollcommand=self._sidebar_scrollbar.set)
+
+        self._sidebar_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        self._sidebar_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        # Inner frame that lives on the canvas — ModuleHost packs buttons here.
+        self._button_frame = ttk.Frame(self._sidebar_canvas)
+        self._button_frame_window = self._sidebar_canvas.create_window(
+            (0, 0), window=self._button_frame, anchor="nw", tags="btn_frame"
+        )
+
+        # Keep scroll-region in sync with button count / reorder.
+        self._button_frame.bind("<Configure>", self._on_button_frame_configure)
+        # Keep button frame width locked to canvas width.
+        self._sidebar_canvas.bind("<Configure>", self._on_sidebar_canvas_configure)
+
+        # Mouse-wheel scroll while pointer is anywhere in the sidebar.
+        # Use a debounced unbind to handle rapid Enter/Leave events caused
+        # by the pointer moving between sidebar child widgets.
+        self._scroll_unbind_id: Optional[str] = None
+        self.sidebar.bind("<Enter>", self._bind_canvas_scroll)
+        self.sidebar.bind("<Leave>", self._unbind_canvas_scroll)
+
         # Content area
         self.content = ttk.Frame(self._paned)
 
         # Add to paned window — sidebar first (fixed initial width), content expands.
         self._paned.add(self.sidebar, weight=0)
         self._paned.add(self.content, weight=1)
+
+    # ── sidebar scroll helpers ───────────────────────────────────────
+
+    def _on_button_frame_configure(self, _event: Optional[Any] = None) -> None:
+        """Update the canvas scroll-region whenever the button frame resizes."""
+        self._sidebar_canvas.configure(scrollregion=self._sidebar_canvas.bbox("all"))
+
+    def _on_sidebar_canvas_configure(self, event: Any) -> None:
+        """Keep the inner button frame width pinned to the canvas width."""
+        self._sidebar_canvas.itemconfig(
+            self._button_frame_window, width=event.width
+        )
+
+    def _bind_canvas_scroll(self, _event: Optional[Any] = None) -> None:
+        """Enable mouse-wheel scrolling (cancels any pending unbind)."""
+        if self._scroll_unbind_id is not None:
+            self.sidebar.after_cancel(self._scroll_unbind_id)
+            self._scroll_unbind_id = None
+        self._sidebar_canvas.bind_all(
+            "<MouseWheel>", self._on_sidebar_mousewheel
+        )
+
+    def _unbind_canvas_scroll(self, _event: Optional[Any] = None) -> None:
+        """Schedule a delayed unbind so rapid Enter/Leave across child
+        widgets (e.g. buttons inside the canvas) doesn't kill scrolling."""
+        self._scroll_unbind_id = self.sidebar.after(
+            150, self._do_unbind_canvas_scroll
+        )
+
+    def _do_unbind_canvas_scroll(self) -> None:
+        """Actually remove the global mouse-wheel binding."""
+        self._scroll_unbind_id = None
+        try:
+            self._sidebar_canvas.unbind_all("<MouseWheel>")
+        except Exception:
+            pass
+
+    def _on_sidebar_mousewheel(self, event: Any) -> None:
+        """Scroll the sidebar canvas vertically with the mouse wheel."""
+        self._sidebar_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
 
     # ── module management ───────────────────────────────────────────
 
@@ -317,14 +559,16 @@ class ApplicationShell:
     ) -> None:
         """Poll a process-level signal and restore this window when requested."""
         self._instance_wake_checker = checker
-        self.root.after(200, self._poll_instance_wake)
+        # Duplicate-launch / wake detection doesn't need sub-second
+        # latency; a 1 s heartbeat drops 5 wakeups/sec to 1.
+        self.root.after(1000, self._poll_instance_wake)
 
     def _poll_instance_wake(self) -> None:
         if self._closing or self._instance_wake_checker is None:
             return
         if self._instance_wake_checker():
             self._restore_main_window()
-        self.root.after(200, self._poll_instance_wake)
+        self.root.after(1000, self._poll_instance_wake)
 
     def _restore_main_window(self) -> None:
         """Restore and foreground the main window after a duplicate launch."""
@@ -350,6 +594,9 @@ class ApplicationShell:
             "publish app-closing event",
             lambda: self.event_bus.publish(Events.APP_CLOSING),
         )
+
+        # Persist the current window geometry before tearing anything down.
+        self._run_shutdown_step("save window geometry", self._save_window_geometry)
 
         # Flush any pending debounced config writes before modules shut down.
         self._run_shutdown_step("flush configuration", self.config_manager.flush)

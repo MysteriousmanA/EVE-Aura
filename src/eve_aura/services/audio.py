@@ -101,7 +101,10 @@ class AudioService:
                 if self._pygame.mixer.get_init():
                     self._initialized = True
                     return True
-                self._pygame.mixer.init(frequency=22050, size=-16, channels=1, buffer=512)
+                # A larger mixer buffer trades a little memory and latency for a big
+                # drop in audio-thread wakeups (and therefore CPU).  pygame's
+                # default is 4096; 512 forced ~8x more frequent fills.
+                self._pygame.mixer.init(frequency=22050, size=-16, channels=2, buffer=4096)
                 self._initialized = True
                 return True
             except Exception:

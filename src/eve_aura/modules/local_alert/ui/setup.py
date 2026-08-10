@@ -3,9 +3,11 @@ import tkinter as tk
 from tkinter import ttk
 
 from .actions import set_region_from_text, set_reverse_region_from_text
+from eve_aura.ui.collapsible import CollapsibleSection
 from eve_aura.utils.fonts import scaled_font
 from .logging import log_message
 from .overlays import RegionOverlayWindow
+from .selectors import get_monitor_display_names
 
 
 # ── Alert-only content builder (shared by standalone & embedded modes) ──
@@ -91,10 +93,10 @@ def _build_alert_content(parent, app):
     """Build the alert-specific UI directly into `parent` (no sidebar/tabs)."""
 
     # -- Control panel --
-    control_frame = ttk.LabelFrame(parent, text="控制面板", padding="8")
-    control_frame.pack(fill=tk.X, pady=(0, 8))
+    control_frame = CollapsibleSection(parent, "控制面板", config_manager=app.config_manager, namespace="local_alert")
+    control_frame.pack(fill=tk.X, pady=(0, 0))
 
-    button_row = ttk.Frame(control_frame)
+    button_row = ttk.Frame(control_frame.body)
     button_row.pack(fill=tk.X)
     app.toggle_btn = tk.Button(
         button_row,
@@ -119,22 +121,6 @@ def _build_alert_content(parent, app):
     )
     app.pause_btn.pack(side=tk.LEFT, padx=5)
 
-    app.show_region_overlay_checkbox = ttk.Checkbutton(
-        button_row,
-        text="预警绿框",
-        variable=app.show_region_overlay_var,
-        command=lambda: _toggle_overlay(app, reverse=False),
-    )
-    app.show_region_overlay_checkbox.pack(side=tk.LEFT, padx=5)
-
-    app.show_reverse_overlay_checkbox = ttk.Checkbutton(
-        button_row,
-        text="反预警蓝框",
-        variable=app.show_reverse_overlay_var,
-        command=lambda: _toggle_overlay(app, reverse=True),
-    )
-    app.show_reverse_overlay_checkbox.pack(side=tk.LEFT, padx=5)
-
     app.auto_reverse_on_alert_checkbox = ttk.Checkbutton(
         button_row,
         text="自动开启反预警",
@@ -142,67 +128,126 @@ def _build_alert_content(parent, app):
     )
     app.auto_reverse_on_alert_checkbox.pack(side=tk.LEFT, padx=5)
 
-    # -- Forward region --
-    fwd_frame = ttk.LabelFrame(parent, text="正向预警区域", padding="8")
-    fwd_frame.pack(fill=tk.X, pady=(0, 8))
+    # -- 第二行：预警屏幕与区域框显示 --
+    monitor_row = ttk.Frame(control_frame.body)
+    monitor_row.pack(fill=tk.X, pady=(4, 0))
 
-    fwd_btn_row = ttk.Frame(fwd_frame)
-    fwd_btn_row.pack(fill=tk.X, pady=(0, 6))
+    def _refresh_monitor_list():
+        names = get_monitor_display_names(app)
+        current = app.monitor_combo.current()
+        app.monitor_combo.configure(values=names)
+        if 0 <= current < len(names):
+            app.monitor_combo.current(current)
+        else:
+            app.monitor_combo.current(min(app.monitor_index, len(names) - 1))
+
+    def _on_monitor_selected():
+        idx = app.monitor_combo.current()
+        if idx < 0:
+            return
+        app.monitor_index = idx
+        # 记录所选屏幕的稳定标识（mss unique_id），拔插后优先按它匹配
+        app.monitor_id = None
+        try:
+            monitors = app.screen_capture.get_monitors()
+            if 0 <= idx < len(monitors):
+                unique_id = monitors[idx].get("unique_id")
+                if unique_id:
+                    app.monitor_id = str(unique_id)
+        except Exception:
+            pass
+        app.log_message(f"预警屏幕已切换为: {app.monitor_combo.get()}")
+        from ..config.parameters import save_parameters_to_cache
+        save_parameters_to_cache(app)
+
+    ttk.Label(monitor_row, text="预警屏幕:").pack(side=tk.LEFT, padx=5)
+    app.monitor_combo = ttk.Combobox(
+        monitor_row,
+        state="readonly",
+        width=12,
+        postcommand=_refresh_monitor_list,
+    )
+    app.monitor_combo.pack(side=tk.LEFT, padx=5)
+    app.monitor_combo.bind("<<ComboboxSelected>>", lambda e: _on_monitor_selected())
+    _refresh_monitor_list()
+
+    app.show_region_overlay_checkbox = ttk.Checkbutton(
+        monitor_row,
+        text="预警绿框",
+        variable=app.show_region_overlay_var,
+        command=lambda: _toggle_overlay(app, reverse=False),
+    )
+    app.show_region_overlay_checkbox.pack(side=tk.LEFT, padx=5)
+
+    app.show_reverse_overlay_checkbox = ttk.Checkbutton(
+        monitor_row,
+        text="反预警蓝框",
+        variable=app.show_reverse_overlay_var,
+        command=lambda: _toggle_overlay(app, reverse=True),
+    )
+    app.show_reverse_overlay_checkbox.pack(side=tk.LEFT, padx=5)
+
+    # -- Forward region --
+    fwd_frame = CollapsibleSection(parent, "正向预警区域", config_manager=app.config_manager, namespace="local_alert")
+    fwd_frame.pack(fill=tk.X, pady=(0, 0))
+
+    fwd_text_row = ttk.Frame(fwd_frame.body)
+    fwd_text_row.pack(fill=tk.X, pady=(0, 6))
+    app.region_text = ttk.Entry(fwd_text_row, width=30)
+    app.region_text.pack(side=tk.LEFT, padx=5)
+    app.text_set_btn = ttk.Button(
+        fwd_text_row,
+        text="从文本设置",
+        width=8,
+        command=lambda: set_region_from_text(app),
+    )
+    app.text_set_btn.pack(side=tk.LEFT, padx=5)
     app.set_region_btn = ttk.Button(
-        fwd_btn_row,
-        text="选择区域",
+        fwd_text_row,
+        text="框选区域",
+        width=8,
         command=lambda: _open_region_selector(app, reverse=False),
     )
     app.set_region_btn.pack(side=tk.LEFT, padx=5)
     app.manual_set_region_btn = None
 
-    fwd_text_row = ttk.Frame(fwd_frame)
-    fwd_text_row.pack(fill=tk.X)
-    app.region_text = ttk.Entry(fwd_text_row, width=60)
-    app.region_text.pack(side=tk.LEFT, padx=5, fill=tk.X, expand=True)
-    app.text_set_btn = ttk.Button(
-        fwd_text_row,
-        text="从文本设置",
-        command=lambda: set_region_from_text(app),
-    )
-    app.text_set_btn.pack(side=tk.LEFT, padx=5)
-
     # -- Reverse region --
-    rev_frame = ttk.LabelFrame(parent, text="反预警区域", padding="8")
-    rev_frame.pack(fill=tk.X, pady=(0, 8))
+    rev_frame = CollapsibleSection(parent, "反预警区域", config_manager=app.config_manager, namespace="local_alert")
+    rev_frame.pack(fill=tk.X, pady=(0, 0))
 
-    rev_btn_row = ttk.Frame(rev_frame)
-    rev_btn_row.pack(fill=tk.X, pady=(0, 6))
+    rev_text_row = ttk.Frame(rev_frame.body)
+    rev_text_row.pack(fill=tk.X, pady=(0, 6))
+    app.reverse_region_text = ttk.Entry(rev_text_row, width=30)
+    app.reverse_region_text.pack(side=tk.LEFT, padx=5)
+    ttk.Button(
+        rev_text_row,
+        text="从文本设置",
+        width=8,
+        command=lambda: set_reverse_region_from_text(app),
+    ).pack(side=tk.LEFT, padx=5)
     app.reverse_set_region_btn = ttk.Button(
-        rev_btn_row,
-        text="选择区域",
+        rev_text_row,
+        text="框选区域",
+        width=8,
         command=lambda: _open_region_selector(app, reverse=True),
     )
     app.reverse_set_region_btn.pack(side=tk.LEFT, padx=5)
 
-    rev_text_row = ttk.Frame(rev_frame)
-    rev_text_row.pack(fill=tk.X)
-    app.reverse_region_text = ttk.Entry(rev_text_row, width=60)
-    app.reverse_region_text.pack(side=tk.LEFT, padx=5, fill=tk.X, expand=True)
-    ttk.Button(
-        rev_text_row,
-        text="从文本设置",
-        command=lambda: set_reverse_region_from_text(app),
-    ).pack(side=tk.LEFT, padx=5)
-
     # -- Thresholds --
-    thresholds_frame = ttk.LabelFrame(parent, text="阈值设置", padding="8")
-    thresholds_frame.pack(fill=tk.X, pady=(0, 8))
+    thresholds_frame = CollapsibleSection(parent, "阈值设置", config_manager=app.config_manager, namespace="local_alert")
+    thresholds_frame.pack(fill=tk.X, pady=(0, 0))
 
     def _add_entry_row(label, entry_attr, on_apply, help_text):
-        row = ttk.Frame(thresholds_frame)
+        row = ttk.Frame(thresholds_frame.body)
         row.pack(fill=tk.X, pady=3)
-        ttk.Label(row, text=label, width=18).pack(side=tk.LEFT)
-        entry = ttk.Entry(row, width=10)
+        ttk.Label(row, text=label, width=14, font=scaled_font(0.95)).pack(side=tk.LEFT)
+        entry = ttk.Entry(row, width=8)
         entry.pack(side=tk.LEFT, padx=5)
         setattr(app, entry_attr, entry)
-        ttk.Button(row, text="应用", command=on_apply).pack(side=tk.LEFT, padx=5)
-        ttk.Label(row, text=help_text, foreground="gray").pack(side=tk.LEFT, padx=6)
+        ttk.Button(row, text="应用", width=6, command=on_apply).pack(side=tk.LEFT, padx=5)
+        ttk.Label(
+            row, text=help_text, foreground="gray", font=scaled_font(0.8)
+        ).pack(side=tk.LEFT, padx=6)
 
     app.interval_label = ttk.Label(thresholds_frame, text=f"{app.check_interval:.1f}")
     _add_entry_row(
@@ -244,29 +289,29 @@ def _build_alert_content(parent, app):
     )
     app.reverse_alert_stable_time_entry.insert(0, str(app.reverse_alert_stable_time))
 
-    # -- Log --
-    log_frame = ttk.LabelFrame(parent, text="日志", padding="6")
-    log_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
+    # -- Log --（平时折叠，点击标题栏展开）
+    log_frame = CollapsibleSection(parent, "日志", collapsed=True, config_manager=app.config_manager, namespace="local_alert")
+    log_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 0))
 
     # 日志开关
-    log_toolbar = ttk.Frame(log_frame)
+    log_toolbar = ttk.Frame(log_frame.body)
     log_toolbar.pack(fill=tk.X, pady=(0, 2))
     app.show_log_checkbox = ttk.Checkbutton(
         log_toolbar, text="显示日志", variable=app.show_log_enabled,
     )
     app.show_log_checkbox.pack(side=tk.LEFT)
 
-    log_scroll = ttk.Scrollbar(log_frame)
+    log_scroll = ttk.Scrollbar(log_frame.body)
     log_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-    app.status_text = tk.Text(log_frame, height=8, yscrollcommand=log_scroll.set)
+    app.status_text = tk.Text(log_frame.body, height=6, yscrollcommand=log_scroll.set)
     app.status_text.pack(fill=tk.BOTH, expand=True)
     log_scroll.config(command=app.status_text.yview)
 
-    # -- Display --
-    display_frame = ttk.LabelFrame(parent, text="实时画面", padding="6")
+    # -- Display --（平时折叠，点击标题栏展开）
+    display_frame = CollapsibleSection(parent, "实时画面", collapsed=True, config_manager=app.config_manager, namespace="local_alert")
     display_frame.pack(fill=tk.BOTH, expand=True)
 
-    display_toolbar = ttk.Frame(display_frame)
+    display_toolbar = ttk.Frame(display_frame.body)
     display_toolbar.pack(fill=tk.X, pady=(0, 4))
 
     # 正向预览按钮
@@ -274,10 +319,12 @@ def _build_alert_content(parent, app):
         display_toolbar,
         text="🔍 正向预览 (10秒)",
         command=lambda: _enable_debug_preview(app, reverse=False),
-        width=20,
+        width=16,
     )
     app.preview_btn.pack(side=tk.LEFT, padx=2)
-    app.preview_label = ttk.Label(display_toolbar, text="正向预览已关闭", foreground="gray")
+    app.preview_label = ttk.Label(
+        display_toolbar, text="正向预览已关闭", foreground="gray", font=scaled_font(0.85)
+    )
     app.preview_label.pack(side=tk.LEFT, padx=4)
 
     # 反预警预览按钮
@@ -285,13 +332,15 @@ def _build_alert_content(parent, app):
         display_toolbar,
         text="🔍 反预警预览 (10秒)",
         command=lambda: _enable_debug_preview(app, reverse=True),
-        width=20,
+        width=16,
     )
     app.reverse_preview_btn.pack(side=tk.LEFT, padx=2)
-    app.reverse_preview_label = ttk.Label(display_toolbar, text="反预警预览已关闭", foreground="gray")
+    app.reverse_preview_label = ttk.Label(
+        display_toolbar, text="反预警预览已关闭", foreground="gray", font=scaled_font(0.85)
+    )
     app.reverse_preview_label.pack(side=tk.LEFT, padx=4)
 
-    app.display_canvas = tk.Canvas(display_frame, height=180, bg="black")
+    app.display_canvas = tk.Canvas(display_frame.body, height=150, bg="black")
     app.display_canvas.pack(fill=tk.BOTH, expand=True)
 
 
@@ -333,8 +382,9 @@ def setup_ui(app, parent=None):
 
     # ── Embedded mode ──
     if parent is not None:
-        wrapper = ttk.Frame(parent)
-        _build_alert_content(wrapper, app)
+        from eve_aura.ui.scrollable import ScrollableFrame
+        wrapper = ScrollableFrame(parent)
+        _build_alert_content(wrapper.body, app)
         app._embedded_wrapper = wrapper
         app.region_overlay = RegionOverlayWindow(app, reverse=False)
         app.reverse_region_overlay = RegionOverlayWindow(app, reverse=True)
@@ -342,9 +392,10 @@ def setup_ui(app, parent=None):
         return
 
     # ── Standalone mode: Local Alert is a feature window, not a second shell ──
-    alert_frame = ttk.Frame(app.root, padding="8")
+    from eve_aura.ui.scrollable import ScrollableFrame
+    alert_frame = ScrollableFrame(app.root)
     alert_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
-    _build_alert_content(alert_frame, app)
+    _build_alert_content(alert_frame.body, app)
 
     app.force_quit_btn = tk.Button(
         app.root,

@@ -122,6 +122,8 @@ def _default_params(app):
         "alert_popup_window_enabled": getattr(app, "alert_popup_window_enabled", True),
         "reverse_alert_duration": getattr(app, "reverse_alert_duration", 5),
         "reverse_alert_stable_time": getattr(app, "reverse_alert_stable_time", 3),
+        "monitor_index": int(getattr(app, "monitor_index", 0)),
+        "monitor_id": getattr(app, "monitor_id", None),
         "minimize_to_tray_enabled": bool(getattr(app, "minimize_to_tray_enabled", tk.BooleanVar(value=False)).get()),
         "show_log_enabled": bool(getattr(app, "show_log_enabled", tk.BooleanVar(value=True)).get()),
         "show_region_overlay": bool(getattr(app, "show_region_overlay_var", tk.BooleanVar(value=False)).get()),
@@ -154,6 +156,8 @@ def load_parameters_from_cache(app):
             app.alert_popup_window_enabled = bool(data.get("alert_popup_window_enabled", app.alert_popup_window_enabled))
             app.reverse_alert_duration = int(data.get("reverse_alert_duration", app.reverse_alert_duration))
             app.reverse_alert_stable_time = int(data.get("reverse_alert_stable_time", app.reverse_alert_stable_time))
+            app.monitor_index = int(data.get("monitor_index", app.monitor_index))
+            app.monitor_id = data.get("monitor_id") or None
 
             app.minimize_to_tray_enabled.set(bool(data.get("minimize_to_tray_enabled", app.minimize_to_tray_enabled.get())))
             app.show_log_enabled.set(bool(data.get("show_log_enabled", app.show_log_enabled.get())))
@@ -179,6 +183,16 @@ def load_parameters_from_cache(app):
         if hasattr(app, "reverse_alert_stable_time_entry"):
             app.reverse_alert_stable_time_entry.delete(0, tk.END)
             app.reverse_alert_stable_time_entry.insert(0, f"{app.reverse_alert_stable_time}")
+
+        if hasattr(app, "monitor_combo"):
+            values = app.monitor_combo.cget("values")
+            if values:
+                try:
+                    from ..ui.selectors import resolve_monitor_index
+                    combo_index = resolve_monitor_index(app)
+                except Exception:
+                    combo_index = app.monitor_index
+                app.monitor_combo.current(min(combo_index, len(values) - 1))
 
         if hasattr(app, "tray_checkbox"):
             app.tray_checkbox.state(["!alternate"])
@@ -206,6 +220,8 @@ def save_parameters_to_cache(app):
             "alert_popup_window_enabled": bool(app.alert_popup_window_var.get()),
             "reverse_alert_duration": int(app.reverse_alert_duration_var.get()),
             "reverse_alert_stable_time": int(app.reverse_alert_stable_time_var.get()),
+            "monitor_index": int(getattr(app, "monitor_index", 0)),
+            "monitor_id": getattr(app, "monitor_id", None),
             "minimize_to_tray_enabled": bool(app.minimize_to_tray_enabled.get()),
             "show_log_enabled": bool(app.show_log_enabled.get()),
             "show_region_overlay": bool(app.show_region_overlay_var.get()),

@@ -37,6 +37,10 @@ class Events:
     # Shared application settings
     SETTINGS_CHANGED = "settings:changed"
 
+    # Local alert: music (and similar) should yield while the alert sounds.
+    # kwargs: duration (float, seconds); may be omitted when unknown.
+    LOCAL_ALERT_TRIGGERED = "local_alert:triggered"
+
 
 Handler = Callable[..., None]
 

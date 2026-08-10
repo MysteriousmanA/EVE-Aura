@@ -130,7 +130,7 @@ class ShellWakeTests(unittest.TestCase):
         shell._poll_instance_wake()
 
         self.assertEqual(restored, [True])
-        self.assertEqual(shell.root.calls[0][0:2], ("after", 200))
+        self.assertEqual(shell.root.calls[0][0:2], ("after", 1000))
 
 
 class ApplicationEntryTests(unittest.TestCase):

@@ -45,7 +45,11 @@ class LocalAlertModule(BaseModule):
             screen_capture=self.screen_capture,
             process_pool=self.process_pool,
             ui_dispatcher=self.shell,
+            shared_config_manager=self.config,
         )
+        # Expose the shell event bus so alert triggers can notify other
+        # modules (e.g. the music player to pause during alerts).
+        self._alert_app.event_bus = self.shell.event_bus
 
         return getattr(self._alert_app, "_embedded_wrapper", parent)
 

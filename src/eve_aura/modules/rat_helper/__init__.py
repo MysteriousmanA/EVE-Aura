@@ -1,1 +1,1 @@
-"""Rat Helper module — multi-region white-pixel monitoring."""
+"""Rat Helper module — stable numeric-row count monitoring."""

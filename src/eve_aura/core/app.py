@@ -22,7 +22,9 @@ from eve_aura.modules.rat_helper.module import RatHelperModule
 from eve_aura.modules.esc_timing.module import EscTimingModule
 from eve_aura.modules.ui_enhancement.module import UIEnhancementModule
 from eve_aura.modules.locate_window.module import LocateWindowModule
+from eve_aura.modules.music_player.module import MusicPlayerModule
 from eve_aura.modules.settings.module import SettingsModule
+from eve_aura.modules.threat_check.module import ThreatCheckModule
 
 # ── Module registration list ───────────────────────────────────────
 # To disable a module, comment out its line.
@@ -34,6 +36,8 @@ MODULES = [
     LocateWindowModule,
     UIEnhancementModule,
     RatHelperModule,
+    MusicPlayerModule,
+    ThreatCheckModule,
 ]
 
 

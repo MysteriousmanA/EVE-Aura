@@ -99,9 +99,11 @@ class GameAlertSystem:
         screen_capture=None,
         process_pool=None,
         ui_dispatcher=None,
+        shared_config_manager=None,
     ):
         # Embedded mode: use parent frame instead of creating own Tk root
         self._embedded = parent is not None
+        self.config_manager = shared_config_manager
         if audio_service is None:
             from eve_aura.services.audio import AudioService
             audio_service = AudioService()
@@ -209,6 +211,11 @@ class GameAlertSystem:
         self.red_pixel_threshold = 3
         self.processing_scale = 0.5
 
+        # 预警屏幕（索引指向 screen_capture.get_monitors() 的结果，0=主屏幕）
+        self.monitor_index = 0
+        # 屏幕稳定标识（mss unique_id）：优先按它匹配物理屏幕，避免拔插后序号漂移
+        self.monitor_id = None
+
         # 预警时弹出窗口参数
         self.alert_popup_window_enabled = True
 
@@ -273,7 +280,6 @@ class GameAlertSystem:
             self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
 
     def on_closing(self):
-        config_manager.save_window_size_to_cache(self)
         if self.minimize_to_tray_enabled.get():
             self.minimize_to_tray()
         else:

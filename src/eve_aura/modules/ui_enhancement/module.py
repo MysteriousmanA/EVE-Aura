@@ -27,14 +27,17 @@ class UIEnhancementModule(BaseModule):
         self._view = self.create_view(shell.content)
 
     def create_view(self, parent: ttk.Frame) -> ttk.Frame:
+        from eve_aura.ui.scrollable import ScrollableFrame
         from .ui.view import UIEnhancementView
+        scroll = ScrollableFrame(parent)
         self._ui_view = UIEnhancementView(
-            parent,
+            scroll.body,
             self.shell.root,
             self.screen_capture,
             self.config,
         )
-        return self._ui_view.root
+        self._ui_view.root.pack(fill="both", expand=True)
+        return scroll
 
     def on_app_closing(self) -> None:
         if self._ui_view is not None:

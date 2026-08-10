@@ -66,6 +66,12 @@ class WindowCacheService:
         if self._running:
             return
         self._running = True
+        # An Event is used as the sleep primitive: stop() can set/clear
+        # it to interrupt the wait instantly rather than polling every
+        # 100 ms. It defaults to set so the wait() returns False after
+        # the interval and the loop iterates.
+        self._wake_event = threading.Event()
+        self._wake_event.set()
         self._thread = threading.Thread(
             target=self._refresh_loop,
             daemon=True,
@@ -81,6 +87,10 @@ class WindowCacheService:
         if not self._running:
             return
         self._running = False
+        # Interrupt any in-flight wait so shutdown is prompt.
+        wake = getattr(self, "_wake_event", None)
+        if wake is not None:
+            wake.set()
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=2.0)
         self._thread = None
@@ -101,15 +111,23 @@ class WindowCacheService:
 
     def _refresh_loop(self) -> None:
         """Continuously refresh the window list on a daemon thread."""
+        wake = getattr(self, "_wake_event", None)
         while self._running:
             try:
                 self._do_refresh()
             except Exception:
                 pass  # keep stale cache on transient errors
-            # Sleep in small increments so we respect _running promptly
-            deadline = time.time() + self.REFRESH_INTERVAL
-            while self._running and time.time() < deadline:
-                time.sleep(0.1)
+            # Single timed wait instead of a 0.1 s busy-poll. The event
+            # is set during normal operation, so wait() returns False
+            # after the interval elapses and the loop iterates. stop()
+            # sets it to interrupt the wait immediately on shutdown.
+            if wake is not None:
+                wake.clear()
+                wake.wait(timeout=self.REFRESH_INTERVAL)
+            else:
+                deadline = time.time() + self.REFRESH_INTERVAL
+                while self._running and time.time() < deadline:
+                    time.sleep(0.1)
 
     def _do_refresh(self) -> None:
         """Enumerate all task-windows and update the cache."""

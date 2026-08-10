@@ -1,0 +1,1 @@
+"""Music Player module — embedded MP3 player with playlist."""

@@ -49,7 +49,9 @@ class LocateWindowModule(BaseModule):
         self._qt_runtime.ensure_initialized()
 
     def create_view(self, parent: ttk.Frame) -> ttk.Frame:
-        frame = ttk.Frame(parent)
+        from eve_aura.ui.scrollable import ScrollableFrame
+        scroll = ScrollableFrame(parent)
+        frame = ttk.Frame(scroll.body)
         ttk.Label(
             frame,
             text="小窗放置",
@@ -102,7 +104,8 @@ class LocateWindowModule(BaseModule):
             text="恢复预设",
             command=self._restore_preset,
         ).pack(pady=5)
-        return frame
+        frame.pack(fill=tk.BOTH, expand=True)
+        return scroll
 
     def on_deactivate(self) -> None:
         """Keep replica windows visible when navigating between modules."""

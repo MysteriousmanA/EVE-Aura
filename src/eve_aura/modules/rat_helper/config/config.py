@@ -6,10 +6,8 @@ import sys
 
 def _default_region():
     return {
-        "blackness_ranges": [[65.0, 80.0]],  # 黑度范围列表，黑度处于任一范围内触发警报
-        "interval": 4.0,                      # 检测周期（秒）
-        "alert_count": 2,                     # 提醒次数（1-5），超过后不再发声
-        "preview_white": False,
+        "expected_count": 5,
+        "interval": 0.5,
         "capture_region": None,
         "enabled": True,
     }
@@ -26,28 +24,12 @@ def _coerce_region_value(key, raw_value):
             return None  # 已废弃，不再使用
         if key in ("count_threshold",):
             return None  # 已废弃，不再使用
-        if key == "blackness_threshold":
-            # 旧版 key — 迁移为 blackness_ranges
-            val = float(raw_value)
-            return None  # 由 load_cache 迁移处理
-        if key == "blackness_ranges":
-            if isinstance(raw_value, list) and len(raw_value) > 0:
-                cleaned = []
-                for r in raw_value:
-                    if isinstance(r, (list, tuple)) and len(r) == 2:
-                        lo, hi = float(r[0]), float(r[1])
-                        if 0.0 <= lo < hi <= 100.0:
-                            cleaned.append([lo, hi])
-                return cleaned if cleaned else None
-            return None
-        if key == "alert_count":
+        if key == "expected_count":
             val = int(raw_value)
-            return max(1, min(5, val))
+            return max(1, min(99, val))
         if key == "interval":
             val = float(raw_value)
-            return max(0.1, min(10.0, val))
-        if key == "preview_white":
-            return bool(raw_value)
+            return max(0.2, min(5.0, val))
         if key == "capture_region":
             if raw_value and isinstance(raw_value, (list, tuple)) and len(raw_value) == 4:
                 region = tuple(map(int, raw_value))
@@ -111,23 +93,22 @@ def migrate_legacy_cache():
 
 
 def _migrate_old_keys(region_data):
-    """将旧版缓存 key 迁移为新版。
-
-    旧版: color_threshold (0-255), count_threshold (1-10000), blackness_threshold (1-100%)
-    新版: blackness_ranges ([[lo, hi], ...])
-    """
-    if "blackness_ranges" not in region_data:
-        # 从旧版 blackness_threshold 迁移：转为单一范围 [threshold-10, threshold+10]
-        old_threshold = region_data.get("blackness_threshold", None)
-        if old_threshold is not None:
-            t = float(old_threshold)
-            lo = max(50.0, t - 10.0)
-            hi = min(100.0, t + 10.0)
-            region_data["blackness_ranges"] = [[lo, hi]]
-        else:
-            region_data["blackness_ranges"] = _default_region()["blackness_ranges"]
-    # 移除不再使用的旧 key
-    for old_key in ("color_threshold", "count_threshold", "blackness_threshold"):
+    """Migrate pixel-ratio settings to numeric-row detection defaults."""
+    defaults = _default_region()
+    for key in (
+        "expected_count",
+    ):
+        region_data.setdefault(key, defaults[key])
+    for old_key in (
+        "color_threshold",
+        "count_threshold",
+        "blackness_threshold",
+        "blackness_ranges",
+        "alert_count",
+        "preview_white",
+        "stability_samples",
+        "zero_stability_samples",
+    ):
         region_data.pop(old_key, None)
     return region_data
 
@@ -136,13 +117,21 @@ def save_cache(regions_data, show_overlay=None):
     """保存缓存（包含区域配置和蓝框显示状态）"""
     cache_path = get_cache_file_path()
     try:
-        # 清理旧字段
+        # 清理旧版像素比例字段
         cleaned = []
         for r in regions_data:
             rc = dict(r)
-            rc.pop("color_threshold", None)
-            rc.pop("count_threshold", None)
-            rc.pop("blackness_threshold", None)
+            for old_key in (
+                "color_threshold",
+                "count_threshold",
+                "blackness_threshold",
+                "blackness_ranges",
+                "alert_count",
+                "preview_white",
+                "stability_samples",
+                "zero_stability_samples",
+            ):
+                rc.pop(old_key, None)
             cleaned.append(rc)
         payload = {"regions": cleaned}
         if show_overlay is not None:
@@ -199,7 +188,10 @@ def load_cache():
         for key in valid_region.keys():
             if key in region_data:
                 coerced = _coerce_region_value(key, region_data[key])
-                if coerced is not None or key in ("capture_region", "preview_white", "enabled"):
+                if coerced is not None or key in (
+                    "capture_region",
+                    "enabled",
+                ):
                     valid_region[key] = coerced
         valid_data.append(valid_region)
 

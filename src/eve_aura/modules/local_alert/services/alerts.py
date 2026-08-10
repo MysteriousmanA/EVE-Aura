@@ -1,3 +1,4 @@
+from eve_aura.core.events import Events
 from eve_aura.utils.safe import safe_call, safe_configure
 
 
@@ -51,6 +52,14 @@ def trigger_alert(app, detection):
         app.forward_alert_until_ts = time.monotonic() + float(duration)
     except Exception:
         app.forward_alert_until_ts = 0.0
+
+    # Notify other modules (e.g. music player) to yield for the alert window.
+    try:
+        event_bus = getattr(app, "event_bus", None)
+        if event_bus is not None:
+            event_bus.publish(Events.LOCAL_ALERT_TRIGGERED, duration=float(duration))
+    except Exception:
+        pass
 
     # Read display-related state under lock
     with app.state_lock:

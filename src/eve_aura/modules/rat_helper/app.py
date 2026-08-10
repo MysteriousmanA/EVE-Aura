@@ -2,14 +2,11 @@
 import time
 import tkinter as tk
 from tkinter import ttk, messagebox
-import os
-import sys
-from PIL import Image, ImageDraw
 
 from .config import load_cache, save_cache
 from .services import MonitorRegion
-from .ui.range_axis import BlacknessRangeAxis
 from eve_aura.utils.safe import safe_call
+from eve_aura.ui.collapsible import CollapsibleSection
 
 
 class RatHelperView:
@@ -24,10 +21,12 @@ class RatHelperView:
         screen_capture=None,
         process_pool=None,
         ui_dispatcher=None,
+        config_manager=None,
     ):
         self.root = app_root
         self.frame = ttk.Frame(parent)
         self.embedded = embedded
+        self.config_manager = config_manager
         if audio_service is None:
             from eve_aura.services.audio import AudioService
             audio_service = AudioService()
@@ -60,6 +59,7 @@ class RatHelperView:
         self.preview_label = None
         self._status_text = None
         self._status_label = None
+        self._count_status_label = None
         self._region_text = None
         self.display_canvas = None
         self._show_overlay_var = tk.BooleanVar(value=cache.get("show_overlay", True))
@@ -77,10 +77,10 @@ class RatHelperView:
 
     def _setup_ui(self, cache):
         # ── 控制面板 ──
-        control_frame = ttk.LabelFrame(self.frame, text="控制面板", padding="8")
-        control_frame.pack(fill=tk.X, padx=6, pady=(6, 4))
+        control_frame = CollapsibleSection(self.frame, "控制面板", config_manager=self.config_manager, namespace="rat_helper")
+        control_frame.pack(fill=tk.X, padx=6, pady=(6, 0))
 
-        button_row = ttk.Frame(control_frame)
+        button_row = ttk.Frame(control_frame.body)
         button_row.pack(fill=tk.X)
 
         self.btn_toggle = tk.Button(
@@ -115,10 +115,10 @@ class RatHelperView:
         ).pack(side=tk.LEFT, padx=5)
 
         # ── 监控区域 ──
-        region_frame = ttk.LabelFrame(self.frame, text="监控区域", padding="8")
-        region_frame.pack(fill=tk.X, padx=6, pady=(0, 4))
+        region_frame = CollapsibleSection(self.frame, "监控区域", config_manager=self.config_manager, namespace="rat_helper")
+        region_frame.pack(fill=tk.X, padx=6, pady=(0, 0))
 
-        region_row = ttk.Frame(region_frame)
+        region_row = ttk.Frame(region_frame.body)
         region_row.pack(fill=tk.X)
         self._region_text = ttk.Entry(region_row, width=50)
         self._region_text.pack(side=tk.LEFT, padx=5, fill=tk.X, expand=True)
@@ -129,23 +129,27 @@ class RatHelperView:
             self._region_text.insert(0, "未选择区域 — 请点击上方「选择区域」按钮")
         self._region_text.configure(state="readonly")
 
-        # ── 黑度范围设置 ──
-        ranges_frame = ttk.LabelFrame(self.frame, text="黑度范围设置（数轴）", padding="8")
-        ranges_frame.pack(fill=tk.X, padx=6, pady=(0, 4))
+        # ── 数字识别设置 ──
+        detection_frame = CollapsibleSection(self.frame, "数字行识别设置", config_manager=self.config_manager, namespace="rat_helper")
+        detection_frame.pack(fill=tk.X, padx=6, pady=(0, 0))
+        ttk.Label(
+            detection_frame.body,
+            text="请框选每个目标只出现一组数字的窄列；多位数字按一行计算。",
+            foreground="gray",
+        ).pack(anchor=tk.W, padx=4, pady=(0, 5))
 
-        initial_ranges = cache["regions"][0].get("blackness_ranges", [[65.0, 80.0]])
-        self._range_axis = BlacknessRangeAxis(
-            ranges_frame,
-            ranges=initial_ranges,
-            on_change=self._on_ranges_changed,
-        )
-        self._range_axis.pack(fill=tk.X, padx=4, pady=(0, 4))
+        count_row = ttk.Frame(detection_frame.body)
+        count_row.pack(fill=tk.X, pady=2)
+        ttk.Label(count_row, text="理论数量", width=12).pack(side=tk.LEFT)
+        ttk.Spinbox(
+            count_row,
+            from_=1,
+            to=99,
+            textvariable=self.region.expected_count_var,
+            width=6,
+        ).pack(side=tk.LEFT, padx=5)
 
-        # 分隔线
-        ttk.Separator(ranges_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=2)
-
-        # ── 检测参数 ──
-        params_inner = ttk.Frame(ranges_frame)
+        params_inner = ttk.Frame(detection_frame.body)
         params_inner.pack(fill=tk.X, pady=2)
 
         def _add_slider_row(label, var, from_, to, fmt, help_text):
@@ -165,19 +169,21 @@ class RatHelperView:
 
         _add_slider_row(
             "检测周期",
-            self.region.interval_var, 0.1, 10.0,
+            self.region.interval_var, 0.2, 5.0,
             "{:.1f}s",
             "每次检测的间隔时间，越短响应越快",
         )
-        _add_slider_row(
-            "提醒次数",
-            self.region.alert_count_var, 1, 5,
-            "{}次",
-            "超过此次数后不再发声，仅显示状态",
+
+        self._count_status_label = ttk.Label(
+            detection_frame.body,
+            text="等待开始监控",
+            foreground="gray",
         )
+        self._count_status_label.pack(anchor=tk.W, padx=4, pady=(4, 2))
+        self.region.status_label = self._count_status_label
 
         # ── 配置按钮行 ──
-        btn_row = ttk.Frame(ranges_frame)
+        btn_row = ttk.Frame(detection_frame.body)
         btn_row.pack(fill=tk.X, pady=(6, 0))
         ttk.Button(btn_row, text="保存配置", command=self._save_cache).pack(side=tk.LEFT, padx=5)
         ttk.Button(btn_row, text="重置配置", command=self._reset_config).pack(side=tk.LEFT, padx=5)
@@ -185,30 +191,30 @@ class RatHelperView:
         self._status_label.pack(side=tk.RIGHT, padx=5)
 
         # ── 状态日志 ──
-        log_frame = ttk.LabelFrame(self.frame, text="状态", padding="6")
-        log_frame.pack(fill=tk.BOTH, expand=True, padx=6, pady=(0, 4))
+        log_frame = CollapsibleSection(self.frame, "状态", collapsed=True, config_manager=self.config_manager, namespace="rat_helper")
+        log_frame.pack(fill=tk.BOTH, expand=True, padx=6, pady=(0, 0))
 
         # 日志开关
-        log_toolbar = ttk.Frame(log_frame)
+        log_toolbar = ttk.Frame(log_frame.body)
         log_toolbar.pack(fill=tk.X, pady=(0, 2))
         ttk.Checkbutton(
             log_toolbar, text="显示日志", variable=self._show_log_var,
         ).pack(side=tk.LEFT)
 
-        log_scroll = ttk.Scrollbar(log_frame)
+        log_scroll = ttk.Scrollbar(log_frame.body)
         log_scroll.pack(side=tk.RIGHT, fill=tk.Y)
         self._status_text = tk.Text(
-            log_frame, height=5, yscrollcommand=log_scroll.set,
+            log_frame.body, height=5, yscrollcommand=log_scroll.set,
             state="disabled", wrap="word",
         )
         self._status_text.pack(fill=tk.BOTH, expand=True)
         log_scroll.config(command=self._status_text.yview)
 
         # ── 实时画面 ──
-        display_frame = ttk.LabelFrame(self.frame, text="实时画面", padding="6")
-        display_frame.pack(fill=tk.BOTH, expand=True, padx=6, pady=(0, 4))
+        display_frame = CollapsibleSection(self.frame, "数字行调试预览", collapsed=True, config_manager=self.config_manager, namespace="rat_helper")
+        display_frame.pack(fill=tk.BOTH, expand=True, padx=6, pady=(0, 0))
 
-        display_toolbar = ttk.Frame(display_frame)
+        display_toolbar = ttk.Frame(display_frame.body)
         display_toolbar.pack(fill=tk.X, pady=(0, 4))
         self.preview_btn = ttk.Button(
             display_toolbar,
@@ -220,7 +226,7 @@ class RatHelperView:
         self.preview_label = ttk.Label(display_toolbar, text="预览已关闭", foreground="gray")
         self.preview_label.pack(side=tk.LEFT, padx=8)
 
-        self.display_canvas = tk.Canvas(display_frame, height=140, bg="#1a1a1a")
+        self.display_canvas = tk.Canvas(display_frame.body, height=140, bg="#1a1a1a")
         self.display_canvas.pack(fill=tk.BOTH, expand=True)
         self.region.display_canvas = self.display_canvas
 
@@ -271,10 +277,6 @@ class RatHelperView:
             self.root.after(0, _write)
 
     # ── actions ─────────────────────────────────────────────────────
-
-    def _on_ranges_changed(self, ranges):
-        """黑度范围变化时同步到 MonitorRegion（线程安全）。"""
-        self.region._blackness_ranges = [list(r) for r in ranges]
 
     def _auto_start(self):
         if self.region.enabled_var.get():
@@ -332,10 +334,8 @@ class RatHelperView:
         if messagebox.askyesno("确认", "确定要重置配置为默认值吗？"):
             from .config import _default_region
             default = _default_region()
-            self._range_axis.set_ranges(default["blackness_ranges"])
-            self.region._blackness_ranges = [list(r) for r in default["blackness_ranges"]]
             self.region.interval_var.set(default["interval"])
-            self.region.alert_count_var.set(default["alert_count"])
+            self.region.expected_count_var.set(default["expected_count"])
             self.region.enabled_var.set(default["enabled"])
             with self.region._state_lock:
                 self.region.capture_region = None

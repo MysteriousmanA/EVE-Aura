@@ -23,6 +23,9 @@ class EscTimingModule(BaseModule):
         self._view = self.create_view(shell.content)
 
     def create_view(self, parent: ttk.Frame) -> ttk.Frame:
+        from eve_aura.ui.scrollable import ScrollableFrame
         from .ui.view import EscTimingView
-        view = EscTimingView(parent)
-        return view.frame
+        scroll = ScrollableFrame(parent)
+        view = EscTimingView(scroll.body, config_manager=self.config)
+        view.frame.pack(fill="both", expand=True)
+        return scroll

@@ -5,6 +5,7 @@ from PIL import Image, ImageTk
 
 from eve_aura.utils.safe import safe_call
 from eve_aura.services.config_manager import ConfigManager, default_cache_dir
+from eve_aura.ui.collapsible import CollapsibleSection
 from ..services import history, overlays, table_ops, line_actions
 
 class UIEnhancementView:
@@ -79,11 +80,11 @@ class UIEnhancementView:
         ).pack(pady=10)
         
         # === 线条设置 ===
-        settings_frame = ttk.LabelFrame(self.root, text="🎨 线条设置", padding=10)
-        settings_frame.pack(fill=tk.X, padx=10, pady=5)
+        settings_frame = CollapsibleSection(self.root, "🎨 线条设置", config_manager=self.config_manager, namespace="ui_enhancement")
+        settings_frame.pack(fill=tk.X, padx=10, pady=(5, 0))
         
         # 第一行：粗细和颜色
-        row1 = ttk.Frame(settings_frame)
+        row1 = ttk.Frame(settings_frame.body)
         row1.pack(fill=tk.X, pady=3)
         
         ttk.Label(row1, text="粗细:", width=6).pack(side=tk.LEFT)
@@ -111,27 +112,23 @@ class UIEnhancementView:
         self.color_btn.pack(side=tk.LEFT, padx=5)
         self.color_label = ttk.Label(row1, text=self.line_color, width=10)
         self.color_label.pack(side=tk.LEFT)
-        
-        # 第二行：选中颜色
-        row2 = ttk.Frame(settings_frame)
-        row2.pack(fill=tk.X, pady=3)
-        
-        ttk.Label(row2, text="选中色:", width=6).pack(side=tk.LEFT)
+
+        ttk.Label(row1, text="选中色:", width=6).pack(side=tk.LEFT, padx=(15, 0))
         self.selected_color_btn = tk.Button(
-            row2,
+            row1,
             bg=self.selected_color,
             width=6,
             command=self.choose_selected_color
         )
         self.selected_color_btn.pack(side=tk.LEFT, padx=5)
-        self.selected_color_label = ttk.Label(row2, text=self.selected_color, width=10)
+        self.selected_color_label = ttk.Label(row1, text=self.selected_color, width=10)
         self.selected_color_label.pack(side=tk.LEFT)
         
         # === 控制按钮 ===
-        control_frame = ttk.LabelFrame(self.root, text="⚙️ 控制", padding=10)
-        control_frame.pack(fill=tk.X, padx=10, pady=5)
+        control_frame = CollapsibleSection(self.root, "⚙️ 控制", config_manager=self.config_manager, namespace="ui_enhancement")
+        control_frame.pack(fill=tk.X, padx=10)
         
-        btn_row1 = ttk.Frame(control_frame)
+        btn_row1 = ttk.Frame(control_frame.body)
         btn_row1.pack(fill=tk.X, pady=3)
         
         ttk.Button(
@@ -148,29 +145,26 @@ class UIEnhancementView:
             width=12
         ).pack(side=tk.LEFT, padx=3)
         
-        btn_row2 = ttk.Frame(control_frame)
-        btn_row2.pack(fill=tk.X, pady=3)
-        
         ttk.Button(
-            btn_row2,
+            btn_row1,
             text="💾 保存",
             command=self.save_lines_to_cache,
             width=12
         ).pack(side=tk.LEFT, padx=3)
         
         ttk.Button(
-            btn_row2,
+            btn_row1,
             text="🗑️ 清除全部",
             command=self.clear_all_lines,
             width=12
         ).pack(side=tk.LEFT, padx=3)
         
         # === 线条列表（表格形式）===
-        list_frame = ttk.LabelFrame(self.root, text="📋 线条列表 (点击选中)", padding=10)
-        list_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+        list_frame = CollapsibleSection(self.root, "📋 线条列表 (点击选中)", config_manager=self.config_manager, namespace="ui_enhancement")
+        list_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 5))
         
         # 列表工具栏
-        list_toolbar = ttk.Frame(list_frame)
+        list_toolbar = ttk.Frame(list_frame.body)
         list_toolbar.pack(fill=tk.X, pady=3)
 
         ttk.Button(
@@ -202,7 +196,7 @@ class UIEnhancementView:
         ).pack(side=tk.LEFT, padx=2)
 
         # === 表格（Treeview）===
-        table_frame = ttk.Frame(list_frame)
+        table_frame = ttk.Frame(list_frame.body)
         table_frame.pack(fill=tk.BOTH, expand=True)
         
         columns = ("序号", "类型", "粗细", "颜色", "备注", "坐标")

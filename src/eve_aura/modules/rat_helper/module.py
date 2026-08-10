@@ -30,18 +30,23 @@ class RatHelperModule(BaseModule):
         self._view = self.create_view(shell.content)
 
     def create_view(self, parent: ttk.Frame) -> ttk.Frame:
+        from eve_aura.ui.scrollable import ScrollableFrame
         from .app import RatHelperView
+        scroll = ScrollableFrame(parent)
         self._rat_view = RatHelperView(
-            parent,
+            scroll.body,
             self.shell.root,
             embedded=True,
             audio_service=self.audio,
             screen_capture=self.screen_capture,
             process_pool=self.process_pool,
             ui_dispatcher=self.shell,
+            config_manager=self.config,
         )
-        # Do NOT pack here — ApplicationShell.switch_module() handles it.
-        return self._rat_view.frame
+        # Pack into the scrollable content area — ApplicationShell
+        # switch_module() packs the ScrollableFrame itself.
+        self._rat_view.frame.pack(fill="both", expand=True)
+        return scroll
 
     def on_app_ready(self, settings: Mapping[str, Any]) -> None:
         if settings.get("auto_start_rat_helper") and self._rat_view is not None:

@@ -10,26 +10,28 @@ from ..config.options import (
     DEFAULT_TYPE,
 )
 from ..services.logic import get_default_delta_days, calculate_expiry
+from eve_aura.ui.collapsible import CollapsibleSection
 
 
 class EscTimingView:
     """远征计时模块视图（可嵌入）"""
 
-    def __init__(self, parent):
+    def __init__(self, parent, config_manager=None):
         self.parent = parent
+        self.config_manager = config_manager
         self.frame = ttk.Frame(parent, padding=12)
         self._build_ui()
 
     def _build_ui(self):
         main = self.frame
-        options_frame = ttk.LabelFrame(main, text="远征选项", padding=10)
-        options_frame.pack(fill=tk.X, pady=(0, 10))
+        options_frame = CollapsibleSection(main, "远征选项", config_manager=self.config_manager, namespace="esc_timing")
+        options_frame.pack(fill=tk.X, pady=(0, 0))
 
         self.faction_var = tk.StringVar(value=DEFAULT_FACTION)
         self.type_var = tk.StringVar(value=DEFAULT_TYPE)
         self.type_var.trace_add("write", self._on_type_change)
 
-        faction_row = ttk.Frame(options_frame)
+        faction_row = ttk.Frame(options_frame.body)
         faction_row.pack(fill=tk.X, pady=(0, 6))
         ttk.Label(faction_row, text="远征势力").pack(side=tk.LEFT, padx=(0, 6))
         for label in FACTIONS:
@@ -40,7 +42,7 @@ class EscTimingView:
                 variable=self.faction_var,
             ).pack(side=tk.LEFT, padx=(0, 6))
 
-        type_row_top = ttk.Frame(options_frame)
+        type_row_top = ttk.Frame(options_frame.body)
         type_row_top.pack(fill=tk.X, pady=(0, 4))
         ttk.Label(type_row_top, text="远征类型").pack(side=tk.LEFT, padx=(0, 6))
         for label in TYPE_ROW_TOP:
@@ -51,7 +53,7 @@ class EscTimingView:
                 variable=self.type_var,
             ).pack(side=tk.LEFT, padx=(0, 6))
 
-        type_row_bottom = ttk.Frame(options_frame)
+        type_row_bottom = ttk.Frame(options_frame.body)
         type_row_bottom.pack(fill=tk.X)
         ttk.Label(type_row_bottom, text="").pack(side=tk.LEFT, padx=(0, 6))
         for label in TYPE_ROW_BOTTOM:
@@ -62,66 +64,68 @@ class EscTimingView:
                 variable=self.type_var,
             ).pack(side=tk.LEFT, padx=(0, 6))
 
-        now_frame = ttk.LabelFrame(main, text="当前时间", padding=10)
-        now_frame.pack(fill=tk.X, pady=(0, 10))
+        now_frame = CollapsibleSection(main, "远征时间", config_manager=self.config_manager, namespace="esc_timing")
+        now_frame.pack(fill=tk.X, pady=(0, 0))
 
         self.month_var = tk.StringVar()
         self.day_var = tk.StringVar()
         self.hour_var = tk.StringVar()
         self.minute_var = tk.StringVar()
 
-        self.month_entry = ttk.Entry(now_frame, width=4, textvariable=self.month_var)
+        now_row = ttk.Frame(now_frame.body)
+        now_row.pack(fill=tk.X, pady=(0, 6))
+
+        self.month_entry = ttk.Entry(now_row, width=4, textvariable=self.month_var)
         self.month_entry.pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Label(now_frame, text="月").pack(side=tk.LEFT, padx=(0, 10))
+        ttk.Label(now_row, text="月").pack(side=tk.LEFT, padx=(0, 10))
 
-        self.day_entry = ttk.Entry(now_frame, width=4, textvariable=self.day_var)
+        self.day_entry = ttk.Entry(now_row, width=4, textvariable=self.day_var)
         self.day_entry.pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Label(now_frame, text="日").pack(side=tk.LEFT, padx=(0, 10))
+        ttk.Label(now_row, text="日").pack(side=tk.LEFT, padx=(0, 10))
 
-        self.hour_entry = ttk.Entry(now_frame, width=4, textvariable=self.hour_var)
+        self.hour_entry = ttk.Entry(now_row, width=4, textvariable=self.hour_var)
         self.hour_entry.pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Label(now_frame, text="时").pack(side=tk.LEFT, padx=(0, 10))
+        ttk.Label(now_row, text="时").pack(side=tk.LEFT, padx=(0, 10))
 
-        self.minute_entry = ttk.Entry(now_frame, width=4, textvariable=self.minute_var)
+        self.minute_entry = ttk.Entry(now_row, width=4, textvariable=self.minute_var)
         self.minute_entry.pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Label(now_frame, text="分").pack(side=tk.LEFT, padx=(0, 10))
+        ttk.Label(now_row, text="分").pack(side=tk.LEFT, padx=(0, 10))
 
-        ttk.Button(now_frame, text="同步当前时间", command=self._sync_now).pack(
+        ttk.Button(now_row, text="同步当前时间", command=self._sync_now).pack(
             side=tk.LEFT, padx=8
         )
-
-        delta_frame = ttk.LabelFrame(main, text="距离到期时间", padding=10)
-        delta_frame.pack(fill=tk.X, pady=(0, 10))
 
         self.delta_days_var = tk.StringVar(value="0")
         self.delta_hours_var = tk.StringVar(value="0")
         self.delta_minutes_var = tk.StringVar(value="0")
 
-        self.delta_days_entry = ttk.Entry(delta_frame, width=4, textvariable=self.delta_days_var)
+        delta_row = ttk.Frame(now_frame.body)
+        delta_row.pack(fill=tk.X, pady=(0, 6))
+
+        self.delta_days_entry = ttk.Entry(delta_row, width=4, textvariable=self.delta_days_var)
         self.delta_days_entry.pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Label(delta_frame, text="天").pack(side=tk.LEFT, padx=(0, 10))
+        ttk.Label(delta_row, text="天").pack(side=tk.LEFT, padx=(0, 10))
 
-        self.delta_hours_entry = ttk.Entry(delta_frame, width=4, textvariable=self.delta_hours_var)
+        self.delta_hours_entry = ttk.Entry(delta_row, width=4, textvariable=self.delta_hours_var)
         self.delta_hours_entry.pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Label(delta_frame, text="时").pack(side=tk.LEFT, padx=(0, 10))
+        ttk.Label(delta_row, text="时").pack(side=tk.LEFT, padx=(0, 10))
 
-        self.delta_minutes_entry = ttk.Entry(delta_frame, width=4, textvariable=self.delta_minutes_var)
+        self.delta_minutes_entry = ttk.Entry(delta_row, width=4, textvariable=self.delta_minutes_var)
         self.delta_minutes_entry.pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Label(delta_frame, text="分").pack(side=tk.LEFT, padx=(0, 10))
+        ttk.Label(delta_row, text="分").pack(side=tk.LEFT, padx=(0, 10))
 
-        action_frame = ttk.Frame(main)
-        action_frame.pack(fill=tk.X, pady=(0, 10))
+        action_frame = ttk.Frame(now_frame.body)
+        action_frame.pack(fill=tk.X)
         ttk.Button(action_frame, text="计算", command=self._calculate).pack(side=tk.LEFT)
+        ttk.Button(action_frame, text="复制到剪贴板", command=self._copy_result).pack(
+            side=tk.LEFT, padx=(8, 0)
+        )
 
-        result_frame = ttk.LabelFrame(main, text="计算结果", padding=10)
-        result_frame.pack(fill=tk.X)
-        self.result_text = tk.Text(result_frame, height=3, width=40, wrap="word")
+        result_frame = CollapsibleSection(main, "计算结果", config_manager=self.config_manager, namespace="esc_timing")
+        result_frame.pack(fill=tk.X, pady=(0, 0))
+        self.result_text = tk.Text(result_frame.body, height=3, width=40, wrap="word")
         self.result_text.pack(fill=tk.X)
         self.result_text.configure(state="disabled")
-
-        copy_frame = ttk.Frame(main)
-        copy_frame.pack(fill=tk.X, pady=(8, 0))
-        ttk.Button(copy_frame, text="复制到剪贴板", command=self._copy_result).pack(side=tk.LEFT)
 
         self.result_value = ""
 

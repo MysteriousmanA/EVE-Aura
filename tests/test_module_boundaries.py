@@ -5,12 +5,13 @@ import types
 import unittest
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 from eve_aura.modules.local_alert.app import GameAlertSystem
 from eve_aura.modules.local_alert.services.monitoring import _run_red_detection
 from eve_aura.modules.rat_helper.app import RatHelperView
-from eve_aura.modules.rat_helper.services.monitor_region import _run_black_detection
+from eve_aura.modules.rat_helper.services.monitor_region import _run_digit_detection
 
 
 class ModuleBoundaryTests(unittest.TestCase):
@@ -204,34 +205,34 @@ class ModuleBoundaryTests(unittest.TestCase):
         self.assertEqual(result, 17)
         self.assertEqual(pool.calls, 1)
 
-    def test_rat_helper_detection_uses_injected_process_pool(self) -> None:
-        class _Future:
-            def result(self, timeout):
-                self.timeout = timeout
-                return {
-                    "black_count": 3,
-                    "total_pixels": 4,
-                    "black_ratio": 0.75,
-                }
+    def test_rat_helper_detection_no_longer_dispatches_to_process_pool(self) -> None:
+        """Detection is now pure numpy — process pool dispatch was removed.
 
+        The pool attribute may still be present on the app (shared across
+        modules), but run_digit_detection no longer uses it for rat_helper.
+        """
         class _Pool:
             def __init__(self) -> None:
                 self.calls = 0
 
             def submit_array(self, *_args, **_kwargs):
                 self.calls += 1
-                return _Future()
+                raise AssertionError("should not be called")
 
         pool = _Pool()
         app = types.SimpleNamespace(process_pool=pool)
 
-        result = _run_black_detection(
-            app,
-            np.zeros((2, 2, 3), dtype=np.uint8),
-        )
+        # A 100×200 frame with three bright rows — row bands detectable
+        frame = np.zeros((200, 100, 3), dtype=np.uint8)
+        for y in (30, 80, 130):
+            cv2.putText(frame, "42", (10, y + 20),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.7,
+                        (255, 255, 255), 2, cv2.LINE_AA)
 
-        self.assertEqual(result["black_ratio"], 0.75)
-        self.assertEqual(pool.calls, 1)
+        result = _run_digit_detection(app, frame)
+
+        self.assertEqual(result["count"], 3)
+        self.assertEqual(pool.calls, 0)  # pool is never touched
 
 
 if __name__ == "__main__":

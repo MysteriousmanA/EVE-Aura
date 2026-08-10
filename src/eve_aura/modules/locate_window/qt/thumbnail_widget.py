@@ -37,7 +37,11 @@ class ThumbnailWidget(QWidget):
 
         self._repaint_timer = QTimer(self)
         self._repaint_timer.timeout.connect(self._on_repaint_timer)
-        self._repaint_timer.setInterval(30)
+        # 30 ms (~33 FPS) is overkill for an overlay that just draws a
+        # rubber-band selection rectangle over a static DWM thumbnail.
+        # 100 ms (~10 FPS) keeps it smooth to the eye at a fraction of
+        # the repaint CPU. Trades nothing in memory, big drop in wakeups.
+        self._repaint_timer.setInterval(100)
 
     @property
     def is_showing_thumbnail(self) -> bool:

@@ -118,6 +118,12 @@ class SettingsModule(BaseModule):
         self._view = self.create_view(shell.content)
 
     def create_view(self, parent: ttk.Frame) -> ttk.Frame:
+        from eve_aura.ui.scrollable import ScrollableFrame
         from .ui.view import SettingsView
 
-        return SettingsView(parent, self._settings_controller).frame
+        scroll = ScrollableFrame(parent)
+        view = SettingsView(
+            scroll.body, self._settings_controller, config_manager=self.config
+        )
+        view.frame.pack(fill=tk.BOTH, expand=True)
+        return scroll
