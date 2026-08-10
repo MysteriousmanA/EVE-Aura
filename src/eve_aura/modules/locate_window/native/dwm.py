@@ -8,6 +8,10 @@ clones of windows, via ctypes calls to dwmapi.dll.
 import ctypes
 from ctypes import wintypes
 
+# ``ctypes.wintypes`` does not expose HRESULT on every supported Python
+# version.  The Windows SDK defines HRESULT as a signed 32-bit LONG.
+HRESULT = ctypes.c_long
+
 # Load dwmapi.dll
 _dwmapi = ctypes.windll.dwmapi
 
@@ -75,37 +79,37 @@ DWMNCRP_ENABLED = 2
 # HRESULT DwmRegisterThumbnail(HWND hwndDestination, HWND hwndSource, PHTHUMBNAIL phThumbnailId)
 _DwmRegisterThumbnail = _dwmapi.DwmRegisterThumbnail
 _DwmRegisterThumbnail.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.POINTER(wintypes.HANDLE)]
-_DwmRegisterThumbnail.restype = wintypes.HRESULT
+_DwmRegisterThumbnail.restype = HRESULT
 
 # HRESULT DwmUnregisterThumbnail(HTHUMBNAIL hThumbnailId)
 _DwmUnregisterThumbnail = _dwmapi.DwmUnregisterThumbnail
 _DwmUnregisterThumbnail.argtypes = [wintypes.HANDLE]
-_DwmUnregisterThumbnail.restype = wintypes.HRESULT
+_DwmUnregisterThumbnail.restype = HRESULT
 
 # HRESULT DwmUpdateThumbnailProperties(HTHUMBNAIL hThumbnailId, const DWM_THUMBNAIL_PROPERTIES *ptnProperties)
 _DwmUpdateThumbnailProperties = _dwmapi.DwmUpdateThumbnailProperties
 _DwmUpdateThumbnailProperties.argtypes = [wintypes.HANDLE, ctypes.POINTER(DWM_THUMBNAIL_PROPERTIES)]
-_DwmUpdateThumbnailProperties.restype = wintypes.HRESULT
+_DwmUpdateThumbnailProperties.restype = HRESULT
 
 # HRESULT DwmQueryThumbnailSourceSize(HTHUMBNAIL hThumbnail, PSIZE pSize)
 _DwmQueryThumbnailSourceSize = _dwmapi.DwmQueryThumbnailSourceSize
 _DwmQueryThumbnailSourceSize.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.SIZE)]
-_DwmQueryThumbnailSourceSize.restype = wintypes.HRESULT
+_DwmQueryThumbnailSourceSize.restype = HRESULT
 
 # HRESULT DwmIsCompositionEnabled(BOOL *pfEnabled)
 _DwmIsCompositionEnabled = _dwmapi.DwmIsCompositionEnabled
 _DwmIsCompositionEnabled.argtypes = [ctypes.POINTER(wintypes.BOOL)]
-_DwmIsCompositionEnabled.restype = wintypes.HRESULT
+_DwmIsCompositionEnabled.restype = HRESULT
 
 # HRESULT DwmSetWindowAttribute(HWND hwnd, DWORD dwAttribute, LPCVOID pvAttribute, DWORD cbAttribute)
 _DwmSetWindowAttribute = _dwmapi.DwmSetWindowAttribute
 _DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
-_DwmSetWindowAttribute.restype = wintypes.HRESULT
+_DwmSetWindowAttribute.restype = HRESULT
 
 # HRESULT DwmExtendFrameIntoClientArea(HWND hwnd, const MARGINS *pMarInset)
 _DwmExtendFrameIntoClientArea = _dwmapi.DwmExtendFrameIntoClientArea
 _DwmExtendFrameIntoClientArea.argtypes = [wintypes.HWND, ctypes.POINTER(MARGINS)]
-_DwmExtendFrameIntoClientArea.restype = wintypes.HRESULT
+_DwmExtendFrameIntoClientArea.restype = HRESULT
 
 
 class DwmThumbnail:
