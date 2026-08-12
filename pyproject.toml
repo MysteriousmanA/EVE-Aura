@@ -8,13 +8,12 @@ dynamic = ["version"]
 description = "A Windows desktop toolbox for EVE Online players."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { file = "LICENSE" }
+license = { text = "MIT AND GPL-3.0-only" }
 authors = [
     { name = "EVE Aura contributors" },
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: Microsoft :: Windows :: Windows 10",
     "Operating System :: Microsoft :: Windows :: Windows 11",
     "Programming Language :: Python :: 3",
@@ -25,8 +24,6 @@ classifiers = [
 dependencies = [
     "opencv-python>=4.5.0",
     "numpy>=1.21.0",
-    "rapidocr>=3.9.0,<4.0",
-    "onnxruntime>=1.18.0,<2.0",
     "mss>=6.1.0",
     "pillow>=9.0.0",
     "pyautogui>=0.9.53",
@@ -42,9 +39,9 @@ build = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/MysteriousmanA/HG_EVE"
-Repository = "https://github.com/MysteriousmanA/HG_EVE"
-Issues = "https://github.com/MysteriousmanA/HG_EVE/issues"
+Homepage = "https://github.com/MysteriousmanA/EVE-Aura"
+Repository = "https://github.com/MysteriousmanA/EVE-Aura"
+Issues = "https://github.com/MysteriousmanA/EVE-Aura/issues"
 
 [tool.setuptools]
 package-dir = { "" = "src" }

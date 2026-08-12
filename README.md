@@ -30,6 +30,14 @@ EVE Aura 是一个面向 EVE Online 玩家的 Windows 桌面辅助工具箱。�
 - 支持鼠标输入转发、窗口组切换、黑边尺寸调整及预设保存。
 - 可保存多个窗口与区域组合，方便快速恢复常用布局。
 
+### 多开窗口
+
+- 自动发现 `exefile.exe` 客户端，并用 Windows DWM 创建实时预览。
+- 支持点击激活、组合键最小化或下沉、右键拖动布局及批量最小化。
+- 支持缩略图尺寸、不透明度、置顶、标题、边框和按客户端隐藏。
+- 支持自定义客户端循环组与全局向前/向后切换热键。
+- 首次运行可只读导入原 `EVE-O Preview.json`，之后由 Aura 统一保存配置。
+
 ### 音乐播放
 
 - 播放本地 MP3 文件，可一次添加单个文件或整个目录。
@@ -102,7 +110,7 @@ python -m pip install -e ".[build]"
 python -m PyInstaller --clean --noconfirm EVE-Aura.spec
 ```
 
-构建结果位于 `dist/EVE-Aura/`。打包配置会收集应用资源、RapidOCR 和 ONNX Runtime 所需文件。正式发布前，建议在一台未安装 Python 的 Windows 机器上验证启动、退出、单实例唤醒、声音播放和各模块的基本功能。
+构建结果位于 `dist/EVE-Aura/`。刷怪助手现使用 OpenCV 数字行检测，不再打包 RapidOCR、ONNX Runtime 及其模型和原生库；打包配置还会裁剪未使用的机器学习组件、Qt 插件、图像插件和 OpenCV 视频组件，并显式收集 Tcl/Tk 运行文件。正式发布前，建议在一台未安装 Python 的 Windows 机器上验证启动、退出、单实例唤醒、声音播放和各模块的基本功能。
 
 未经代码签名的构建可能触发 Windows SmartScreen。用户应只从本项目的 [GitHub Releases](https://github.com/MysteriousmanA/EVE-Aura/releases) 页面下载发行包，并在提供校验值时进行核对。
 
@@ -129,6 +137,6 @@ python -m PyInstaller --clean --noconfirm EVE-Aura.spec
 
 ## 许可证与声明
 
-项目源码采用 [MIT License](LICENSE)。第三方依赖和素材仍遵循各自的许可证；发布者应在分发二进制文件前确认所有图片、图标和音频均具有相应使用与再分发权。
+除特别标注的代码外，项目源码采用 [MIT License](LICENSE)。`multi_window` 模块迁移自 GPLv3 的 EVE-O Preview Python 实现，按 [GPL-3.0-only](LICENSES/GPL-3.0-only.txt) 约束处理；详见该模块的[来源与许可说明](src/eve_aura/modules/multi_window/README.md)。包含该模块的组合发行物不能仅按根目录的 MIT 许可证处理。第三方依赖和素材仍遵循各自的许可证；发布者应在分发二进制文件前确认所有代码、图片、图标和音频均符合相应许可。
 
 EVE Online and the EVE logo are the registered trademarks of CCP hf. All rights are reserved worldwide. This project is not affiliated with, sponsored by, or endorsed by CCP hf.

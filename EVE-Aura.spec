@@ -1,154 +1,108 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import sys
 from pathlib import Path
 
-import onnxruntime
-from PyInstaller.depend.bindepend import get_imports
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
+_PYTHON_BASE = Path(sys.base_prefix)
+_TCL_ROOT = _PYTHON_BASE / 'tcl'
+_DLL_ROOT = _PYTHON_BASE / 'DLLs'
+_TKINTER_PACKAGE = _PYTHON_BASE / 'Lib' / 'tkinter'
+_TK_BINARIES = [
+    (str(_DLL_ROOT / '_tkinter.pyd'), '.'),
+    (str(_DLL_ROOT / 'tcl86t.dll'), '.'),
+    (str(_DLL_ROOT / 'tk86t.dll'), '.'),
+]
+_TK_DATA = [
+    # PyInstaller's Tcl/Tk probe can report this Python 3.14 installation as
+    # broken and exclude the Python package. Bundle it explicitly so imports
+    # do not depend on that probe result.
+    (str(_TKINTER_PACKAGE), 'tkinter'),
+    (str(_TCL_ROOT / 'tcl8.6'), '_tcl_data'),
+    (str(_TCL_ROOT / 'tk8.6'), '_tk_data'),
+]
 
-rapidocr_datas = collect_data_files('rapidocr')
-onnxruntime_binaries = collect_dynamic_libs('onnxruntime')
-
-# ONNX Runtime's native extension (*.pyd / *.dll) depends on several
-# Visual C++ runtime DLLs (VCRUNTIME / MSVCP families).  PyInstaller's
-# standard dependency analysis may classify some of them as "system" DLLs
-# and omit them from the bundle.  When that happens the extension can
-# silently load an incompatible copy from another Python distribution on
-# PATH (e.g. Anaconda), or fail outright on a machine without any MSVC
-# redistributable installed.
-#
-# We bundle the exact binaries that the extension was built against.  The
-# resolution prefers sources that match the Python interpreter's own
-# runtime (same directory as python3xx.dll), then falls back to what the
-# Windows loader would find on the build machine.
-onnxruntime_capi = Path(onnxruntime.__file__).resolve().parent / 'capi'
-onnxruntime_pyd = next(onnxruntime_capi.glob('onnxruntime_pybind11_state*.pyd'))
-
-_MSVC_NAMES = {
-    name.upper()
-    for name in (
-        "concrt140.dll",
-        "msvcp140.dll",
-        "msvcp140_1.dll",
-        "msvcp140_2.dll",
-        "msvcp140_atomic_wait.dll",
-        "msvcp140_codecvt_ids.dll",
-        "vccorlib140.dll",
-        "vcruntime140.dll",
-        "vcruntime140_1.dll",
-        "vcruntime140_threads.dll",
-    )
-}
-
-# --- preferred resolution order ------------------------------------------
-# 1. Same directory as python3xx.dll — the canonical copy used by the
-#    interpreter at runtime.
-# 2. PyQt5\\Qt5\\bin — redistributable shipped with a wheel built for this
-#    Python version (PyQt5 is a mandatory dependency).
-# 3. Whatever path the Windows loader resolves via the standard search
-#    order (captured by get_imports).
-def _build_preferred_map():
-    import sys
-    from pathlib import Path as _Path
-
-    mapping: dict[str, str] = {}
-    base = _Path(sys.base_prefix)
-
-    # Tier 1 – Python base directory
-    for dll in base.glob("*.dll"):
-        mapping[dll.name.upper()] = str(dll)
-
-    # Tier 2 – PyQt5 redistributable tree
-    pyqt5_bin = base / "Lib" / "site-packages" / "PyQt5" / "Qt5" / "bin"
-    if pyqt5_bin.is_dir():
-        for dll in pyqt5_bin.glob("*.dll"):
-            mapping.setdefault(dll.name.upper(), str(dll))
-
-    return mapping
-
-_PREFERRED = _build_preferred_map()
-_MSVC_DEST = "onnxruntime\\capi"
-_SYSTEM32 = Path("C:\\Windows\\System32").resolve()
-
-def _resolve_msvc_source(name: str, get_imports_fallback: str | None) -> str | None:
-    """Pick the best available path for an MSVC runtime dependency."""
-    # Prefer the DLL that matches the Python interpreter's linkage.
-    if name in _PREFERRED:
-        return _PREFERRED[name]
-    # Fall back to the build-machine resolution.
-    if get_imports_fallback is not None:
-        return get_imports_fallback
-    return None
-
-def _iter_msvc_binaries(dll_path):
-    """Yield ``(src, dest)`` for each VC++ dependency of *dll_path*."""
-    for name, path in get_imports(str(dll_path)):
-        if path is None:
-            continue
-        name_upper = name.upper()
-        if name_upper not in _MSVC_NAMES:
-            continue
-        resolved = Path(path).resolve()
-        # Skip DLLs that ship with Windows.
-        try:
-            resolved.relative_to(_SYSTEM32)
-            continue
-        except ValueError:
-            pass
-        src = _resolve_msvc_source(name_upper, str(path))
-        if src is not None:
-            yield src, _MSVC_DEST
-
-onnxruntime_vc_binaries = list(_iter_msvc_binaries(onnxruntime_pyd))
-for src, dest in _iter_msvc_binaries(onnxruntime_capi / "onnxruntime.dll"):
-    if (src, dest) not in onnxruntime_vc_binaries:
-        onnxruntime_vc_binaries.append((src, dest))
-
+# Digit counting now uses the OpenCV row-band detector. The previous
+# RapidOCR/ONNX Runtime data, models, native libraries, and runtime hook are
+# intentionally absent from this build.
 a = Analysis(
     ['src\\eve_aura\\main.py'],
     pathex=[],
-    binaries=onnxruntime_binaries + onnxruntime_vc_binaries,
-    datas=[('src\\eve_aura\\assets', 'assets')] + rapidocr_datas,
-    hiddenimports=[
-        'onnxruntime',
-        'rapidocr.inference_engine.onnxruntime',
-    ],
+    binaries=_TK_BINARIES,
+    datas=[('src\\eve_aura\\assets', 'assets')] + _TK_DATA,
+    hiddenimports=['tkinter', '_tkinter'],
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=['packaging\\pyi_rth_onnxruntime.py'],
-    # RapidOCR exposes several optional inference backends from conditional
-    # imports.  This application only uses ONNX Runtime; excluding the others
-    # prevents PyInstaller from recursively analysing locally installed ML
-    # stacks such as PyTorch/OpenVINO during packaging.
+    runtime_hooks=['packaging\\pyi_rth_tkinter.py'],
     excludes=[
+        # Optional ML/OCR stacks not used by EVE-Aura.
         'MNN',
+        'onnxruntime',
         'openvino',
         'paddle',
         'paddleocr',
+        'rapidocr',
         'tensorrt',
         'torch',
         'torchvision',
-        'rapidocr.inference_engine.mnn',
-        'rapidocr.inference_engine.openvino',
-        'rapidocr.inference_engine.paddle',
-        'rapidocr.inference_engine.pytorch',
-        'rapidocr.inference_engine.tensorrt',
-        # Not used by EVE-Aura; these can be pulled in by broad third-party
-        # hooks when they happen to be installed in the build environment.
+        # Optional libraries pulled in by broad third-party hooks when they
+        # happen to be installed in the build environment.
         'aiohttp',
+        'cryptography',
         'fsspec',
         'matplotlib',
         'pandas',
         'pyarrow',
         'pydantic',
         'pytest',
+        'requests',
         'scipy',
+        'shapely',
         'sqlalchemy',
+        # Pillow plugins unused by the PNG/ICO assets in EVE-Aura.
+        'PIL.AvifImagePlugin',
+        'PIL._avif',
     ],
     noarchive=False,
     optimize=0,
 )
+
+# Drop optional native components pulled in by broad hooks. The application
+# uses OpenCV for still-image processing only, and PyQt5 only for its
+# Core/Gui/Widgets desktop window implementation.
+_UNUSED_BINARY_PARTS = (
+    'cv2/opencv_videoio_ffmpeg',
+    'pil/_avif.',
+    'pyqt5/qt5/bin/qt5dbus.dll',
+    'pyqt5/qt5/bin/qt5network.dll',
+    'pyqt5/qt5/bin/qt5qml.dll',
+    'pyqt5/qt5/bin/qt5qmlmodels.dll',
+    'pyqt5/qt5/bin/qt5quick.dll',
+    'pyqt5/qt5/bin/qt5svg.dll',
+    'pyqt5/qt5/bin/qt5websockets.dll',
+    'pyqt5/qt5/plugins/generic/',
+    'pyqt5/qt5/plugins/iconengines/',
+    'pyqt5/qt5/plugins/platformthemes/',
+    'pyqt5/qt5/plugins/platforms/qminimal.dll',
+    'pyqt5/qt5/plugins/platforms/qoffscreen.dll',
+    'pyqt5/qt5/plugins/platforms/qwebgl.dll',
+    'pyqt5/qt5/plugins/imageformats/qicns.dll',
+    'pyqt5/qt5/plugins/imageformats/qsvg.dll',
+    'pyqt5/qt5/plugins/imageformats/qtga.dll',
+    'pyqt5/qt5/plugins/imageformats/qtiff.dll',
+    'pyqt5/qt5/plugins/imageformats/qwbmp.dll',
+    'pyqt5/qt5/plugins/imageformats/qwebp.dll',
+    'pyqt5/qt5/translations/',
+)
+
+
+def _keep_bundle_entry(entry):
+    destination = str(entry[0]).replace('\\', '/').casefold()
+    return not any(part in destination for part in _UNUSED_BINARY_PARTS)
+
+
+a.binaries = [entry for entry in a.binaries if _keep_bundle_entry(entry)]
+a.datas = [entry for entry in a.datas if _keep_bundle_entry(entry)]
 pyz = PYZ(a.pure)
 
 exe = EXE(
