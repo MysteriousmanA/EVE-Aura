@@ -36,7 +36,7 @@ EVE Aura 是一个面向 EVE Online 玩家的 Windows 桌面辅助工具箱。�
 - 支持点击激活、组合键最小化或下沉、右键拖动布局及批量最小化。
 - 支持缩略图尺寸、不透明度、置顶、标题、边框和按客户端隐藏。
 - 支持自定义客户端循环组与全局向前/向后切换热键。
-- 首次运行可只读导入原 `EVE-O Preview.json`，之后由 Aura 统一保存配置。
+- 配置由 Aura 统一保存。
 
 ### 音乐播放
 
@@ -54,7 +54,7 @@ EVE Aura 是一个面向 EVE Online 玩家的 Windows 桌面辅助工具箱。�
 
 ### 其他模块
 
-- **远征计时**：提供独立的远征倒计时与计时界面。
+- **远征计时**：按远征类型和当前时间计算预计过期时间。
 - **UI 美化**：在屏幕上添加和管理辅助线。
 - **软件设置**：集中管理公共设置、告警弹窗和模块自动启动选项。
 
@@ -137,6 +137,6 @@ python -m PyInstaller --clean --noconfirm EVE-Aura.spec
 
 ## 许可证与声明
 
-除特别标注的代码外，项目源码采用 [MIT License](LICENSE)。`multi_window` 模块迁移自 GPLv3 的 EVE-O Preview Python 实现，按 [GPL-3.0-only](LICENSES/GPL-3.0-only.txt) 约束处理；详见该模块的[来源与许可说明](src/eve_aura/modules/multi_window/README.md)。包含该模块的组合发行物不能仅按根目录的 MIT 许可证处理。第三方依赖和素材仍遵循各自的许可证；发布者应在分发二进制文件前确认所有代码、图片、图标和音频均符合相应许可。
+除特别标注的代码外，项目源码采用 [MIT License](LICENSE)。`multi_window` 模块按 [GPL-3.0-only](LICENSES/GPL-3.0-only.txt) 约束处理，包含该模块的组合发行物不能仅按根目录的 MIT 许可证处理。第三方依赖和素材仍遵循各自的许可证；发布者应在分发二进制文件前确认所有代码、图片、图标和音频均符合相应许可。
 
 EVE Online and the EVE logo are the registered trademarks of CCP hf. All rights are reserved worldwide. This project is not affiliated with, sponsored by, or endorsed by CCP hf.
